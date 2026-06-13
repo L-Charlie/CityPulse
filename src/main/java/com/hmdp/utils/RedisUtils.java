@@ -4,10 +4,15 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Collections;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -102,15 +107,31 @@ public class RedisUtils {
 
     // ==================== 分布式锁 ====================
 
+    private static final ThreadLocal<String> LOCK_TOKEN = new ThreadLocal<>();
+
+    private String getThreadToken() {
+        String token = LOCK_TOKEN.get();
+        if (token == null) {
+            token = UUID.randomUUID().toString()+":"+Thread.currentThread().getId();
+            LOCK_TOKEN.set(token);
+        }
+        return token;
+    }
+
     /** SETNX + TTL */
     public boolean tryAcquireLock(String lockKey) {
+        //存入线程标识,不设过时间,由业务控制锁的释放,防止误删其他线程的锁
         return Boolean.TRUE.equals(
                 stringRedisTemplate.opsForValue()
-                        .setIfAbsent(lockKey, "1", LOCK_SHOP_TTL, TimeUnit.SECONDS));
+                        .setIfAbsent(lockKey, getThreadToken(), LOCK_SHOP_TTL, TimeUnit.SECONDS));
     }
 
     public void releaseLock(String lockKey) {
-        stringRedisTemplate.delete(lockKey);
+        //判断当前线程是否持有锁（可选，需存储线程标识）
+        String script = "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
+        stringRedisTemplate.execute(
+                new DefaultRedisScript<>(script,Long.class),
+                Collections.singletonList(lockKey), getThreadToken());
     }
 
     // ==================== 互斥自旋退避 ====================
@@ -220,4 +241,25 @@ public class RedisUtils {
         }
         return data;
     }
+
+    public Long getNextId(Long voucherId){
+        long BEGIN_TIMESTAMP=1672531200L; // 2023-01-01 00:00:00
+        /**
+         * 高 32 位：时间戳（单位：秒，差值存储，2023-01-01 00:00:00 起）
+         * 低 32 位：自增序列（每天重置，支持每天 42 亿 ID）
+         * */
+        long timestamp = LocalDateTime.now().toEpochSecond(ZoneOffset.UTC) - BEGIN_TIMESTAMP;
+
+        String key="seckill:id:"+ LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy:MM:dd"))+":"+voucherId;
+        long count = stringRedisTemplate.opsForValue().increment(key);
+
+        if (count == 1){
+            // 设置过期时间，防止 key 无限制增长
+            stringRedisTemplate.expire(key, 2, TimeUnit.DAYS);
+        }
+
+        return (timestamp << 32) | (count&0xFFFFFFFFL);
+    }
+
+
 }
