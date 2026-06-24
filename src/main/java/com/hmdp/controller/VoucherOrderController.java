@@ -28,11 +28,6 @@ public class VoucherOrderController {
     public Result seckillVoucher(@PathVariable("id") Long voucherId) {
 
         //下单秒杀
-            boolean success = seckillVoucherService.seckillVoucher(voucherId);
-            if (success) {
-                return Result.ok();
-            }
-
-        return Result.fail("已抢完");
+        return seckillVoucherService.seckillVoucher(voucherId);
     }
 }
