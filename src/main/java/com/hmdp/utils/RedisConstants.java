@@ -15,8 +15,13 @@ public class RedisConstants {
     public static final Long LOCK_SHOP_TTL = 10L;
 
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
-    public static final String BLOG_LIKED_KEY = "blog:liked:";
+    public static final String BLOG_LIKED_KEY = "blog:liked:z:";
+    public static final String USER_FOLLOWED_KEY = "user:followed:z:";
+    public static final String FANS_BLOGER_KEY = "fans:bloger:z:";
+    public static final String COMMOM_FOLLOW_KEY = "common:follow:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
     public static final String USER_SIGN_KEY = "sign:";
+    public static final String SECKILL_STREAM_KEY = "stream:seckill:voucher";
+    public static final String SECKILL_ORDER_GROUP = "seckill-order-group";
 }

@@ -1,12 +1,10 @@
 package com.hmdp.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
-import com.hmdp.entity.VoucherOrder;
 import com.hmdp.mapper.SeckillVoucherMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.hmdp.service.IVoucherOrderService;
 import com.hmdp.utils.RedisUtils;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
@@ -14,6 +12,11 @@ import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
+
+import static com.hmdp.utils.RedisConstants.SECKILL_STREAM_KEY;
+
 
 /**
  * <p>
@@ -28,89 +31,41 @@ import java.time.LocalDateTime;
 public class SeckillVoucherServiceImpl extends ServiceImpl<SeckillVoucherMapper, SeckillVoucher> implements ISeckillVoucherService {
 
     @Resource
-    IVoucherOrderService voucherOrderService;
-    @Resource
     private RedisUtils redisUtils;
 
     @Override
-    public boolean seckillVoucher(Long voucherId) {
-
-        SeckillVoucher seckillVoucher = this.getById(voucherId);
+    public Result seckillVoucher(Long voucherId) {
         Long userId = UserHolder.getUser().getId();
 
-        //MybatisPlus的查询构造器
-        QueryWrapper<VoucherOrder> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("user_id", userId).eq("voucher_id", voucherId);
-        long count = voucherOrderService.count(queryWrapper);
-        if (count > 0) {
+        SeckillVoucher seckillVoucherbyId = this.getById(voucherId);
+        if (seckillVoucherbyId == null) {
+            return Result.fail("秒杀券不存在");
+        }
+        if (seckillVoucherbyId.getBeginTime().isAfter(LocalDateTime.now())) {
+            return Result.fail("秒杀未开始");
+        }
+        if (seckillVoucherbyId.getEndTime().isBefore(LocalDateTime.now())) {
+            return Result.fail("秒杀已结束");
+        }
+
+        Long l = redisUtils.executeSeckillScript(voucherId, userId);
+
+        if (l == 1) {
+            // 库存不足
+            return Result.fail("已抢完");
+        } else if (l == 2) {
             // 已经购买过了
-            return false;
+            return Result.fail("不能重复购买");
         }
 
-        if (seckillVoucher == null){
-            return false;
-        }
-
-        if(seckillVoucher.getStock() <= 0) {
-            return false;
-        }
-
-        if(seckillVoucher.getBeginTime().isAfter(LocalDateTime.now())){
-            return false;
-        }
-
-        if(seckillVoucher.getEndTime().isBefore(LocalDateTime.now())){
-            return false;
-        }
-
-        seckillVoucher.setStock(seckillVoucher.getStock()-1);
-        // 订单入库(未考虑并发版)
-        boolean update = this.updateById(seckillVoucher);
-
+        // XADD 发往 Redis Stream，异步落库
         Long nextId = redisUtils.getNextId(voucherId);
-        VoucherOrder voucherOrder = new VoucherOrder();
-        voucherOrder.setId(nextId);
-        voucherOrder.setUserId(userId);
-        voucherOrder.setVoucherId(voucherId);
-        voucherOrder.setCreateTime(LocalDateTime.now());
-        voucherOrder.setStatus(1);
+        Map<String, String> fields = new HashMap<>();
+        fields.put("voucherId", voucherId.toString());
+        fields.put("userId", userId.toString());
+        fields.put("orderId", nextId.toString());
+        redisUtils.streamRedisAdd(SECKILL_STREAM_KEY, fields);
 
-        if (update) {
-            // 扣减库存成功
-            voucherOrderService.save(voucherOrder);
-            return true;
-        }
-
-        return false;
+        return Result.ok(nextId);
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

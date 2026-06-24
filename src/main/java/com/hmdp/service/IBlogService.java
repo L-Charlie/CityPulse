@@ -1,7 +1,11 @@
 package com.hmdp.service;
 
+import com.hmdp.dto.ScrollResult;
+import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
 import com.baomidou.mybatisplus.extension.service.IService;
+
+import java.util.List;
 
 /**
  * <p>
@@ -13,4 +17,11 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IBlogService extends IService<Blog> {
 
+    Blog userLikedBlog(Long id, Long userId, String likeKey);
+    Blog queryBlogById(Long id);
+    List<UserDTO> queryAllLiked(Long id,Integer num);
+
+    void pushBlogToFans(Long authorId, Long blogId);
+
+    ScrollResult getPushBlog(Long lastId, Integer offset);
 }
