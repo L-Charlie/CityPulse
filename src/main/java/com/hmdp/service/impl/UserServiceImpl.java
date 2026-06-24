@@ -1,10 +1,14 @@
 package com.hmdp.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.dto.LoginFormDTO;
+import com.hmdp.dto.Result;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.UserMapper;
 import com.hmdp.service.IUserService;
+import com.hmdp.utils.PasswordEncoder;
 import com.hmdp.utils.RedisUtils;
 import com.hmdp.utils.UserHolder;
 import org.springframework.stereotype.Service;
@@ -17,7 +21,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.hmdp.utils.RedisConstants.USER_SIGN_KEY;
+import static com.hmdp.utils.RedisConstants.*;
 
 /**
  * <p>
@@ -67,5 +71,58 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     public void sign() {
         String signKey=USER_SIGN_KEY+UserHolder.getUser().getId()+":"+LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
         redisUtils.signRedis(signKey);
+    }
+
+    @Override
+    public UserDTO getUserDtoById(Long id) {
+        UserDTO userDTO = new UserDTO();
+        User byId = getById(id);
+        userDTO.setNickName(byId.getNickName());
+        userDTO.setIcon(byId.getIcon());
+        userDTO.setId(id);
+        return userDTO;
+    }
+
+    @Override
+    public void setPhoneCode(String phone, String code) {
+        String codeKey = LOGIN_CODE_KEY + phone;
+        redisUtils.set(codeKey,code,LOGIN_CODE_TTL);
+    }
+
+    @Override
+    public Result isLogin(LoginFormDTO loginForm) {
+        String phone = loginForm.getPhone();
+        String code  = loginForm.getCode();
+        String pwd   = loginForm.getPassword();
+
+        // 1. 两种凭据都没给 → 非法请求
+        if (code == null && pwd == null) {
+            return Result.fail("参数非法：缺少验证码或密码");
+        }
+
+        // 2. 根据手机号查用户
+        QueryWrapper<User> wrapper = new QueryWrapper<>();
+        wrapper.eq("phone", phone);
+        User user = getOne(wrapper);
+        if (user == null) {
+            return Result.fail("手机号未注册");
+        }
+
+        // 3. 分路径校验
+        if (code != null) {
+            // === 验证码登录 ===
+            String cachedCode = redisUtils.getRaw(LOGIN_CODE_KEY + phone);
+            if (cachedCode == null || !cachedCode.equals(code)) {
+                return Result.fail("验证码错误");
+            }
+        } else {
+            // === 密码登录 ===
+            if (!PasswordEncoder.matches(user.getPassword(), pwd)) {
+                return Result.fail("密码错误");
+            }
+        }
+
+        // 4. 校验通过，返回 User
+        return Result.ok(user);
     }
 }

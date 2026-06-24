@@ -32,6 +32,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
+import static cn.hutool.core.util.RandomUtil.randomInt;
 import static com.hmdp.utils.RedisConstants.*;
 
 /**
@@ -86,6 +87,11 @@ public class RedisUtils {
     /** 删除 key */
     public void delete(String key) {
         stringRedisTemplate.delete(key);
+    }
+
+    /** 设置过期时间（秒），用于 token 续期等场景 */
+    public void expire(String key, long ttlSeconds) {
+        stringRedisTemplate.expire(key, ttlSeconds, TimeUnit.SECONDS);
     }
 
     /** 反序列化 JSON → RedisData */
@@ -206,7 +212,7 @@ public class RedisUtils {
                     // 无论 DB 返回 null 还是真实数据，都写入缓存防穿透
                     // 空值使用较短 TTL（CACHE_NULL_TTL），避免阻塞新数据太久
                     if (data != null) {
-                        setWithLogicalExpire(cacheKey, data, ttlMinutes);
+                        setWithLogicalExpire(cacheKey, data, ttlMinutes+randomInt(10));
                     } else {
                         setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
                     }
@@ -242,7 +248,7 @@ public class RedisUtils {
                     // 无论 DB 返回 null 还是真实数据，都写入缓存防穿透
                     // 空值使用较短 TTL（CACHE_NULL_TTL），避免阻塞新数据太久
                     if (data != null) {
-                        setWithLogicalExpire(cacheKey, data, ttlMinutes);
+                        setWithLogicalExpire(cacheKey, data, ttlMinutes+randomInt(10));
                     } else {
                         setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
                     }
@@ -265,7 +271,7 @@ public class RedisUtils {
         log.warn("=== [Redis] 获取锁重试耗尽 key={}，降级直查 DB ===", lockKey);
         T data = dbLoader.apply(id);
         if (data != null) {
-            setWithLogicalExpire(cacheKey, data, ttlMinutes);
+            setWithLogicalExpire(cacheKey, data, ttlMinutes+randomInt(10));
         } else {
             setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
         }
