@@ -30,12 +30,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     @Override
     public Shop getById(Long id) {
-        String cacheKey = CACHE_SHOP_KEY + ":" + id;
-        String lockKey = LOCK_SHOP_KEY + ":" + id;
+        String cacheKey = CACHE_SHOP_KEY + id;
+        String lockKey = LOCK_SHOP_KEY + id;
 
         return redisUtils.queryWithLogicalExpire(
                 cacheKey, lockKey, id, Shop.class,
-                sid -> super.getById(sid),    // ← DB 查询回调
+                super::getById,    // ← DB 查询回调
                 CACHE_SHOP_TTL
         );
     }

@@ -2,17 +2,29 @@ package com.hmdp.utils;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.hmdp.entity.SeckillVoucher;
+import com.hmdp.entity.VoucherOrder;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.geo.Circle;
+import org.springframework.data.geo.Distance;
+import org.springframework.data.geo.GeoResults;
+import org.springframework.data.geo.Point;
+import org.springframework.data.redis.connection.BitFieldSubCommands;
+import org.springframework.data.redis.connection.RedisGeoCommands;
+import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.Collections;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -176,7 +188,10 @@ public class RedisUtils {
         if (tryAcquireLock(lockKey)) {
             REFRESH_EXECUTOR.execute(() -> {
                 try {
-                    // double-check
+                    // double-check：防止多线程重复刷新。
+                    // - freshJson==null         → 缓存被删？继续刷新以恢复
+                    // - freshJson!=null && 未过期 → 已被其他线程刷新，跳过
+                    // - freshJson!=null && 已过期 → 极端并发下刚又过期了，继续刷新
                     String freshJson = getRaw(cacheKey);
                     if (freshJson != null) {
                         RedisData fresh = parseRedisData(freshJson);
@@ -187,8 +202,13 @@ public class RedisUtils {
                     }
                     log.info("=== [Redis] 异步刷新执行 key={} ===", cacheKey);
                     T data = dbLoader.apply(id);
+
+                    // 无论 DB 返回 null 还是真实数据，都写入缓存防穿透
+                    // 空值使用较短 TTL（CACHE_NULL_TTL），避免阻塞新数据太久
                     if (data != null) {
                         setWithLogicalExpire(cacheKey, data, ttlMinutes);
+                    } else {
+                        setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
                     }
                 } finally {
                     releaseLock(lockKey);
@@ -209,14 +229,22 @@ public class RedisUtils {
         for (int retry = 0; retry < MAX_RETRY; retry++) {
             if (tryAcquireLock(lockKey)) {
                 try {
-                    // double-check
+                    // double-check：从缓存 miss 到获取锁之间，其他线程可能已写入缓存。
+                    // 由于本方法仅在缓存完全不存在时被调用，故无需校验逻辑过期——
+                    // 此时缓存中的任何值（包括空值）都是刚写入的，直接返回即可。
                     String json = getRaw(cacheKey);
                     if (json != null) {
                         return extractData(parseRedisData(json), clazz);
                     }
+                    //访问数据库
                     T data = dbLoader.apply(id);
+
+                    // 无论 DB 返回 null 还是真实数据，都写入缓存防穿透
+                    // 空值使用较短 TTL（CACHE_NULL_TTL），避免阻塞新数据太久
                     if (data != null) {
                         setWithLogicalExpire(cacheKey, data, ttlMinutes);
+                    } else {
+                        setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
                     }
                     return data;
                 } finally {
@@ -238,6 +266,8 @@ public class RedisUtils {
         T data = dbLoader.apply(id);
         if (data != null) {
             setWithLogicalExpire(cacheKey, data, ttlMinutes);
+        } else {
+            setWithLogicalExpire(cacheKey, data, CACHE_NULL_TTL);
         }
         return data;
     }
@@ -261,5 +291,129 @@ public class RedisUtils {
         return (timestamp << 32) | (count&0xFFFFFFFFL);
     }
 
+    public void saveSeckillVoucherToRedis(SeckillVoucher seckillVoucher) {
+        stringRedisTemplate.opsForValue().set("seckill:stock:" + seckillVoucher.getVoucherId(),seckillVoucher.getStock().toString());
 
+    }
+
+    private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
+
+    static {
+        SECKILL_SCRIPT = new DefaultRedisScript<>();
+        SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
+        SECKILL_SCRIPT.setResultType(Long.class);
+    }
+
+    public Long executeSeckillScript(Long voucherId, Long userId) {
+        // 执行 Lua 脚本，传入 key 和 userKey作为KEYS；userId 参数作为 ARGV
+        return stringRedisTemplate.execute(
+                SECKILL_SCRIPT,
+                Arrays.asList("seckill:stock:" + voucherId, "seckill:order:" + voucherId),
+                userId.toString()
+        );
+    }
+
+    public String streamRedisAdd(String streamKey, Map<String,String> fields) {
+        StringRecord entries = StreamRecords.newRecord().ofStrings(fields).withStreamKey(streamKey);
+        RecordId id = stringRedisTemplate.opsForStream().add(entries);
+        return id.getValue();
+    }
+
+    public void streamRedisCreateGroup(String streamKey, String groupName) {
+        try {
+            stringRedisTemplate.opsForStream().createGroup(streamKey, groupName);
+        } catch (Exception e) {
+            log.error("=== [Redis] 创建 Stream 消息队列已存在 streamKey={} groupName={} ===", streamKey, groupName, e);
+        }
+    }
+
+    public List<MapRecord<String, Object, Object>> streamRedisGetGroup(String streamKey,String groupName,String consumerName, int count) {
+        try {
+            List<MapRecord<String, Object, Object>> records = stringRedisTemplate.opsForStream().read(
+                    Consumer.from(groupName, consumerName),
+                    StreamReadOptions.empty().count(count).block(Duration.ofSeconds(2)),
+                    StreamOffset.create(streamKey,ReadOffset.lastConsumed())
+            );
+            return records;
+        } catch (Exception e) {
+            log.error("=== [Redis] 读取 Stream 消息队列失败 streamKey={} groupName={} consumerName={} ===", streamKey, groupName, consumerName, e);
+            return Collections.emptyList();
+        }
+
+    }
+
+    public Long streamRedisAck(String key, String group, String... ids) {
+        return stringRedisTemplate.opsForStream().acknowledge(key, group, ids);
+    }
+    // ==================== 点赞功能相关 ====================
+    // 使用 Redis ZSet 存储点赞用户 ID，key 格式：blog:liked:z:blogId
+    // 通过 Sismember 判断用户是否点赞过，通过 Sadd 添加点赞用户，通过 Srem 移除点赞用户
+    public boolean likedRedisSismember(String key, Long userId) {
+        return stringRedisTemplate.opsForZSet().score(key, userId.toString())!=null;
+    }
+
+     public void likedRedisSadd(String key, Long userId) {
+        stringRedisTemplate.opsForZSet().add(key, userId.toString(),System.currentTimeMillis());
+    }
+
+     public void likedRedisSrem(String key, Long userId) {
+        stringRedisTemplate.opsForZSet().remove(key, userId.toString());
+    }
+
+    public Long likedRedisScard(String key) {
+        return stringRedisTemplate.opsForZSet().size(key);
+    }
+
+    public Set<String> likedRedisMembers(String key,Integer num){
+        if(num<=0) return stringRedisTemplate.opsForZSet().range(key,0,-1);
+        return stringRedisTemplate.opsForZSet().range(key,0,num-1);
+    }
+
+    public Set<String> getRedisCommonMembers(String keyA,String keyB){
+        String destKey = COMMOM_FOLLOW_KEY + keyA + ":" + keyB;
+        stringRedisTemplate.opsForZSet().intersectAndStore(keyA,keyB,destKey);
+        Set<String> res=stringRedisTemplate.opsForZSet().range(destKey,0,-1);
+        stringRedisTemplate.delete(destKey);
+        return res;
+    }
+
+
+    public Set<ZSetOperations.TypedTuple<String>> getRedisPushMembers(String feedKey, Long lastId, Integer offset) {
+        return stringRedisTemplate.opsForZSet().reverseRangeByScoreWithScores(feedKey,lastId,0,offset,2);
+    }
+
+    // 显式指定页大小
+    public Set<ZSetOperations.TypedTuple<String>> getRedisPushMembers(String feedKey, Long lastId, Integer offset, int pageSize) {
+        return stringRedisTemplate.opsForZSet()
+                .reverseRangeByScoreWithScores(feedKey, lastId, 0, offset, pageSize);
+    }
+
+    //GEO功能 经度、纬度
+    public void geoRedisAdd(String key,Long shopId,Long longitude,Long altitude){
+        stringRedisTemplate.opsForGeo().add(key,new Point(longitude.doubleValue(),altitude.doubleValue()),shopId.toString());
+    }
+
+    public Distance geoRedisDistance(String key,Long shopId1,Long shopId2){
+        return stringRedisTemplate.opsForGeo().distance(key,shopId1.toString(), shopId2.toString());
+    }
+
+    public GeoResults<RedisGeoCommands.GeoLocation<String>> geoRedisRadius(String key, Circle circle,Integer limit){
+        return stringRedisTemplate.opsForGeo().radius(key,circle,RedisGeoCommands.GeoRadiusCommandArgs.newGeoRadiusArgs()
+                .includeDistance()    // ← 等于 WITHDIST
+                .sortAscending()      // ← 等于 ASC
+                .limit(limit));
+    }
+
+    //位图签到相关
+
+    public void signRedis(String key){
+        stringRedisTemplate.opsForValue().setBit(key,LocalDate.now().getDayOfMonth()-1,true);
+    }
+
+    public Long getMonthSignCount(String key) {
+        List<Long> longs = stringRedisTemplate.opsForValue().bitField(key, BitFieldSubCommands.create()
+                .get(BitFieldSubCommands.BitFieldType.unsigned(LocalDate.now().getDayOfMonth()))
+                .valueAt(0));
+        return longs.get(0);
+    }
 }

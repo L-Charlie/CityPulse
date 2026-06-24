@@ -37,6 +37,7 @@ public class UserController {
     @PostMapping("code")
     public Result sendCode(@RequestParam("phone") String phone, HttpSession session) {
         // TODO 发送短信验证码并保存验证码
+
         return Result.fail("功能未完成");
     }
 
@@ -47,6 +48,7 @@ public class UserController {
     @PostMapping("/login")
     public Result login(@RequestBody LoginFormDTO loginForm, HttpSession session){
         // TODO 实现登录功能
+        userService.sign();
         return Result.fail("功能未完成");
     }
 
@@ -78,5 +80,10 @@ public class UserController {
         info.setUpdateTime(null);
         // 返回
         return Result.ok(info);
+    }
+
+    @GetMapping("/sign/count")
+    public Result userSignCount(){
+        return Result.ok(userService.getMonthSignCount());
     }
 }

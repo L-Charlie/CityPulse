@@ -16,8 +16,8 @@ import javax.annotation.Resource;
  * 前端控制器
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author opaul
+ * @since 2026-6-12
  */
 @RestController
 @RequestMapping("/shop")
@@ -66,6 +66,7 @@ public class ShopController {
      * 根据商铺类型分页查询商铺信息
      * @param typeId 商铺类型
      * @param current 页码
+     *                x,y
      * @return 商铺列表
      */
     @GetMapping("/of/type")
