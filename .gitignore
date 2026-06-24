@@ -31,3 +31,19 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Sensitive Config ###
+application-local.yaml
+application-local.yml
+application-*.yaml.bak
+
+### Environment ###
+.env
+.env.local
+.env.*.local
+
+### Logs & Temp ###
+*.log
+*.tmp
+*.bak
+logs/
