@@ -24,7 +24,7 @@
 .\bench\run_autonomous_benchmark.ps1 -Suite Full
 
 # 在已有结果目录上继续正确性矩阵，失败用例会重跑
-.\bench\run_autonomous_benchmark.ps1 -Suite CorrectnessResume -ResumeResultRoot <结果目录>
+.\bench\run_autonomous_benchmark.ps1 -Suite CorrectnessResume -ResumeResultRoot '.\docs\benchmark-results\20260906-205109-autonomous'
 
 # 只重跑限流三轮 A/B；默认高压为基线容量的 6 倍
 .\bench\run_autonomous_benchmark.ps1 -Suite LimitOnly -RateLimitCapacity 5500 -RateLimitHighFactor 6
