@@ -1,11 +1,14 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume', 'Extend')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
     [switch]$SkipDockerDesktopStart,
-    [string]$ResumeResultRoot
+    [string]$ResumeResultRoot,
+    [int]$DbUpperMaxRps = 20000,
+    [int]$FullUpperMaxRps = 50000,
+    [int]$RateLimitRepeats = 3
 )
 
 Set-StrictMode -Version Latest
@@ -250,23 +253,44 @@ function Invoke-SeckillCorrectnessMatrix {
     Invoke-Wsl $command
 }
 
-function Invoke-OverloadPair {
-    param([int]$Capacity)
+function Invoke-OverloadCase {
+    param(
+        [int]$Capacity,
+        [int]$Repeat,
+        [int]$TotalRepeats,
+        [bool]$LimiterEnabled
+    )
     $base = "docs/benchmark-results/$RunStamp-autonomous/rate-limit"
-    Start-OwnedApplication 'full-no-limit' @(
-        '--benchmark.seckill.seed-enabled=false', '--cache.layers.bloom=true',
-        '--cache.layers.caffeine=true', '--cache.layers.redis=true',
-        '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=false'
-    )
-    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=no-limit OUTPUT_DIR=$base/no-limit BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
+    $variant = if ($LimiterEnabled) { 'rate-limit' } else { 'no-limit' }
+    $output = if ($TotalRepeats -eq 1) {
+        "$base/$variant"
+    } else {
+        "$base/run-$Repeat/$variant"
+    }
     $limit = [Math]::Max(1, [Math]::Floor($Capacity * 0.9))
-    Start-OwnedApplication 'full-rate-limit' @(
+    $arguments = @(
         '--benchmark.seckill.seed-enabled=false', '--cache.layers.bloom=true',
         '--cache.layers.caffeine=true', '--cache.layers.redis=true',
-        '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=true',
-        "--rate-limit.permits-per-second=$limit"
+        '--benchmark.redis.share-native-connection=true',
+        "--rate-limit.enabled=$($LimiterEnabled.ToString().ToLowerInvariant())"
     )
-    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=rate-limit OUTPUT_DIR=$base/rate-limit BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
+    if ($LimiterEnabled) {
+        $arguments += "--rate-limit.permits-per-second=$limit"
+    }
+    Start-OwnedApplication "full-$variant-$Repeat" $arguments
+    Invoke-Wsl "PRE_ALLOCATED_VUS=2000 MAX_VUS=10000 BASELINE_CAPACITY=$Capacity LABEL=$variant OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
+}
+
+function Invoke-OverloadPair {
+    param([int]$Capacity, [int]$Repeats = 1)
+    if ($Repeats -le 0) { throw 'Overload repeats must be greater than zero.' }
+    for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
+        $variants = if ($repeat % 2 -eq 1) { @($false, $true) } else { @($true, $false) }
+        foreach ($enabled in $variants) {
+            Invoke-OverloadCase -Capacity $Capacity -Repeat $repeat `
+                -TotalRepeats $Repeats -LimiterEnabled $enabled
+        }
+    }
 }
 
 New-Item -ItemType Directory -Force -Path $ResultRoot | Out-Null
@@ -304,6 +328,31 @@ try {
             '--cache.layers.redis=true', '--rate-limit.enabled=false'
         )
         Invoke-SeckillCorrectnessMatrix
+    } elseif ($Suite -eq 'Extend') {
+        if ($DbUpperMaxRps -lt 6500) { throw 'DbUpperMaxRps must be at least 6500.' }
+        if ($FullUpperMaxRps -lt 12000) { throw 'FullUpperMaxRps must be at least 12000.' }
+
+        Start-OwnedApplication 'db-upper' @(
+            '--benchmark.seckill.seed-enabled=false', '--rate-limit.enabled=false',
+            '--cache.layers.bloom=false', '--cache.layers.caffeine=false',
+            '--cache.layers.redis=false', '--benchmark.redis.share-native-connection=true'
+        )
+        Invoke-ShopAdaptive -Label 'db-upper' -StartRps 6500 -MaxRps $DbUpperMaxRps
+
+        Start-OwnedApplication 'full-upper' @(
+            '--benchmark.seckill.seed-enabled=false', '--rate-limit.enabled=false',
+            '--cache.layers.bloom=true', '--cache.layers.caffeine=true',
+            '--cache.layers.redis=true', '--benchmark.redis.share-native-connection=true'
+        )
+        Invoke-ShopAdaptive -Label 'full-upper' -StartRps 12000 -MaxRps $FullUpperMaxRps
+
+        $upperDecisionPath = Join-Path $ResultRoot 'shop-full-upper\adaptive-decision.json'
+        $upperDecision = Get-Content -LiteralPath $upperDecisionPath -Raw | ConvertFrom-Json
+        if ($null -eq $upperDecision.lastPassingTargetRps) {
+            throw 'Full-cache upper scan has no passing target; rate-limit A/B cannot be anchored.'
+        }
+        Invoke-OverloadPair -Capacity ([int]$upperDecision.lastPassingTargetRps) `
+            -Repeats $RateLimitRepeats
     } else {
         if ($Suite -eq 'Full') {
         $shopModes = @(
