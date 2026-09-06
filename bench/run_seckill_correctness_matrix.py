@@ -19,6 +19,12 @@ CASES = (
     {"name": "persist-20k", "stock": 20_000, "iterations": 50_000, "vus": 2_000, "user_pool": 0},
     {"name": "oversub-100x", "stock": 1_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
     {"name": "persist-50k", "stock": 50_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
+    {"name": "duplicate-1-user-1m", "stock": 1_000_000, "iterations": 1_000_000,
+     "vus": 3_000, "user_pool": 1, "max_duration_seconds": 900},
+    {"name": "duplicate-1k-users-1m", "stock": 1_000_000, "iterations": 1_000_000,
+     "vus": 3_000, "user_pool": 1_000, "max_duration_seconds": 900},
+    {"name": "persist-100k", "stock": 100_000, "iterations": 100_000,
+     "vus": 3_000, "user_pool": 0, "max_duration_seconds": 600},
 )
 
 
@@ -54,7 +60,7 @@ def main():
                 "ITERATIONS": str(case["iterations"]),
                 "VUS": str(case["vus"]),
                 "USER_POOL_SIZE": str(case["user_pool"]),
-                "FINITE_MAX_DURATION_SECONDS": "300",
+                "FINITE_MAX_DURATION_SECONDS": str(case.get("max_duration_seconds", 300)),
                 "DRAIN_TIMEOUT_SECONDS": str(args.drain_timeout_seconds),
                 "TOKEN_FILE": args.token_file,
                 "RUN_ID": f"{args.run_prefix}-{case['name']}",

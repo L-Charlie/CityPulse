@@ -37,6 +37,8 @@ class ParseSeckillResultTest(unittest.TestCase):
                     "reservationRollbackFailed": 0,
                     "mqSendOk": accepted,
                     "mqSendUncertain": 0,
+                    "orderPersisted": accepted,
+                    "duplicateConsumed": 0,
                     "orderPersistFailed": 0,
                 },
             }
