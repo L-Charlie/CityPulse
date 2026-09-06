@@ -1,5 +1,7 @@
 # 自动压测工具
 
+2026-09-06 的完整执行结论见 [`docs/压测结果分析-20260906.md`](../docs/压测结果分析-20260906.md)。该报告区分了已找到的拐点、仅测得的通过下限和需要重测的限流实验。
+
 主入口是 `run_autonomous_benchmark.ps1`。它使用独立端口 18081 管理自己启动的 Java 进程，不会关闭 IntelliJ 中的 8081 进程。
 
 依赖启动器是 `start_project_dependencies.ps1`。它复用现有环境：WSL Redis、Windows `MySQL80`、Windows Nginx，以及 Docker Desktop 中名为 `rmqnameserver`、`rmqbroker` 的已有容器，不创建新的服务镜像。
