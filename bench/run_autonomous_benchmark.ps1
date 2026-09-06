@@ -106,9 +106,14 @@ function Clear-StaleBenchmarkPort {
         Wait-Process -Id $listener.OwningProcess -Timeout 10 -ErrorAction SilentlyContinue
         Write-Host "Stopped stale benchmark process PID $($listener.OwningProcess)."
     }
-    if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
-        throw "Port $Port is still occupied after stopping the stale benchmark process."
-    }
+    $releaseDeadline = (Get-Date).AddSeconds(15)
+    do {
+        if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $releaseDeadline)
+    throw "Port $Port is still occupied 15 seconds after stopping the stale benchmark process."
 }
 
 function Resolve-WslBaseUrl {
