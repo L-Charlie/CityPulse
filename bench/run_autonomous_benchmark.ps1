@@ -241,7 +241,7 @@ function Invoke-FreshFullBoundary {
                 '--cache.layers.redis=true', '--benchmark.redis.share-native-connection=true'
             )
             $command = "LABEL=full-fresh-boundary WORKLOAD=hotset RATES=$rate REPEATS=$Repeats " +
-                "RUN_SEQUENCE=${rate}:$repeat DURATION=60s WARMUP_DURATION=15s WARMUP_RATE=target " +
+                "RUN_SEQUENCE=${rate}:$repeat DURATION=60s WARMUP_DURATION=30s WARMUP_RATE=1000 " +
                 "CACHE_PREP=hot OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_capacity_matrix.sh"
             Invoke-Wsl $command
             Stop-OwnedApplication
