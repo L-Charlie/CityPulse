@@ -1,6 +1,6 @@
 # 自动压测工具
 
-2026-09-06 的完整执行结论见 [`docs/压测结果分析-20260906.md`](../docs/压测结果分析-20260906.md)。该报告区分了已找到的拐点、仅测得的通过下限和需要重测的限流实验。
+2026-09-06～07 的完整执行结论见 [`docs/压测结果分析-20260906.md`](../docs/压测结果分析-20260906.md)。该报告记录纯 DB 与全缓存拐点、三轮右侧过载限流 A/B，以及百万级一人一单与 10 万条持久化失败证据。
 
 主入口是 `run_autonomous_benchmark.ps1`。它使用独立端口 18081 管理自己启动的 Java 进程，不会关闭 IntelliJ 中的 8081 进程。
 
@@ -22,6 +22,12 @@
 
 # 自动执行完整矩阵；预计耗时较长
 .\bench\run_autonomous_benchmark.ps1 -Suite Full
+
+# 在已有结果目录上继续正确性矩阵，失败用例会重跑
+.\bench\run_autonomous_benchmark.ps1 -Suite CorrectnessResume -ResumeResultRoot <结果目录>
+
+# 只重跑限流三轮 A/B；默认高压为基线容量的 6 倍
+.\bench\run_autonomous_benchmark.ps1 -Suite LimitOnly -RateLimitCapacity 5500 -RateLimitHighFactor 6
 ```
 
 Full 模式自动完成：
@@ -31,9 +37,11 @@ Full 模式自动完成：
 3. 自动探测 WSL 访问 Windows 应用的可达地址，再切换 DB、Redis-shared、Redis-pool、Full 配置并重启脚本拥有的应用。
 4. 自适应寻找各读取链路拐点，并执行 1000 RPS 共同负载 A/B。
 5. 执行穿透、单热点冷启动和逻辑过期刷新实验。
-6. 根据本轮 Full 容量自动配置令牌桶，执行过载与恢复 A/B。
+6. 根据本轮 Full 容量自动配置令牌桶，执行三轮过载与恢复 A/B，并分别统计 200 与 429。
 7. 原子生成足量 Token，为每轮创建独立秒杀券，执行有限库存正确性和有效订单容量扫描。
 8. 等待 Redis 已购人数与 MySQL 订单数追平，输出逐轮对账结果。
+
+百万级重复请求和最高 10 万条持久化属于独立的 `Correctness` / `CorrectnessResume` 矩阵，不由普通 `Full` 自动执行，避免一次常规全量测试意外延长十几分钟。
 
 所有输出保存在 `docs/benchmark-results/<时间>-autonomous/`。异常轮次也会保留原始 k6 输出、应用日志、启动快照和最终状态。
 
@@ -51,9 +59,11 @@ Full 模式自动完成：
 ## 单项调试入口
 
 - `adaptive_capacity.py`：商铺读取自适应拐点。
+- `k6_shop_ramp_steady.js`：渐进预热后只统计独立稳态窗口。
 - `k6_seckill.js`：唯一 Token、业务响应分类。
 - `run_seckill_case.sh`：创建独立券、执行请求、等待落库、生成 `result.json`。
 - `adaptive_seckill.py`：三轮制有效订单容量拐点。
 - `run_overload_case.sh`：限流开启/关闭的连续过载场景。
+- `summarize_rate_limit.py`：汇总每轮各阶段数据并计算三轮中位数。
 
 正式执行前先运行 Validate，再运行 Smoke。只有 Smoke 的 Redis、MQ、MySQL 三方对账通过，才运行 Full。
