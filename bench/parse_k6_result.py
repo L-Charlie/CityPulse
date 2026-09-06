@@ -45,14 +45,27 @@ def main():
     elapsed_ms = int(snapshot.get("elapsed_ms", 0) or 0)
     allowed = int(rate.get("allowed", 0) or 0)
     rejected = int(rate.get("rejected", 0) or 0)
-    requests = int(metric(data, "http_reqs", "count", 0))
-    non_2xx = int(metric(data, "non_2xx_3xx", "count", 0))
+    steady_requests = metric(data, "steady_http_reqs", "count", None)
+    steady_window = steady_requests is not None
+    requests = int(steady_requests if steady_window else metric(data, "http_reqs", "count", 0))
+    non_2xx = int(metric(
+        data,
+        "steady_non_2xx_3xx" if steady_window else "non_2xx_3xx",
+        "count",
+        0,
+    ))
+    latency_metric = "steady_http_req_duration" if steady_window else "http_req_duration"
     # k6's metric `rate` uses the entire process/scenario wall-clock span. VU
     # initialization and graceful teardown make that span vary between runs,
     # so it is not the throughput of the configured constant-arrival window.
     # Divide completed requests by that fixed window; dropped_iterations still
     # exposes arrivals that k6 could not start.
     window_qps = requests / args.duration if args.duration > 0 else 0
+    if steady_window:
+        expected_requests = round(args.target_rps * args.duration)
+        dropped_iterations = max(0, expected_requests - requests)
+    else:
+        dropped_iterations = int(metric(data, "dropped_iterations", "count", 0))
 
     row = {field: 0 for field in FIELDS}
     row.update({
@@ -64,11 +77,11 @@ def main():
         "repeat": args.repeat,
         "actual_qps": window_qps,
         "requests": requests,
-        "dropped_iterations": int(metric(data, "dropped_iterations", "count", 0)),
-        "p50_ms": metric(data, "http_req_duration", "p(50)", metric(data, "http_req_duration", "med", "")),
-        "p90_ms": metric(data, "http_req_duration", "p(90)", ""),
-        "p99_ms": metric(data, "http_req_duration", "p(99)", ""),
-        "p999_ms": metric(data, "http_req_duration", "p(99.9)", ""),
+        "dropped_iterations": dropped_iterations,
+        "p50_ms": metric(data, latency_metric, "p(50)", metric(data, latency_metric, "med", "")),
+        "p90_ms": metric(data, latency_metric, "p(90)", ""),
+        "p99_ms": metric(data, latency_metric, "p(99)", ""),
+        "p999_ms": metric(data, latency_metric, "p(99.9)", ""),
         "non_2xx_3xx": non_2xx,
         "elapsed_ms": elapsed_ms,
         "bloom_reject": cache.get("bloomReject", 0),

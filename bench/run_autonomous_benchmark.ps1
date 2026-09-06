@@ -241,7 +241,9 @@ function Invoke-FreshFullBoundary {
                 '--cache.layers.redis=true', '--benchmark.redis.share-native-connection=true'
             )
             $command = "LABEL=full-fresh-boundary WORKLOAD=hotset RATES=$rate REPEATS=$Repeats " +
-                "RUN_SEQUENCE=${rate}:$repeat DURATION=60s WARMUP_DURATION=30s WARMUP_RATE=1000 " +
+                "RUN_SEQUENCE=${rate}:$repeat SCRIPT=bench/k6_shop_ramp_steady.js " +
+                "RAMP_SECONDS=20 PRE_ALLOCATED_VUS=2000 MAX_VUS=10000 " +
+                "DURATION=60s WARMUP_DURATION=30s WARMUP_RATE=1000 " +
                 "CACHE_PREP=hot OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_capacity_matrix.sh"
             Invoke-Wsl $command
             Stop-OwnedApplication
@@ -267,7 +269,7 @@ function Invoke-FreshFullBoundary {
     $decision = [ordered]@{
         label = 'full-fresh-boundary'
         workload = 'hotset'
-        method = 'fresh-java-process-per-repeat'
+        method = 'fresh-java-process-per-repeat-ramped-steady-window'
         lastPassingTargetRps = if ($passedAfterFailure) { $null } else { $lastPassing }
         firstFailingTargetRps = if ($passedAfterFailure) { $null } else { $firstFailing }
         bounded = (-not $passedAfterFailure -and $null -ne $lastPassing -and $null -ne $firstFailing)
