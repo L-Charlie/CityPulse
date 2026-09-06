@@ -1,0 +1,32 @@
+{
+  "label": "seckill-capacity",
+  "lastPassingTargetRps": 150,
+  "firstFailingTargetRps": 200,
+  "bounded": true,
+  "tested": [
+    {
+      "targetRps": 100,
+      "passingRuns": 3,
+      "runs": 3,
+      "passed": true,
+      "medianAcceptedP99Ms": 5.49699467,
+      "medianDrainSeconds": 2.0
+    },
+    {
+      "targetRps": 150,
+      "passingRuns": 3,
+      "runs": 3,
+      "passed": true,
+      "medianAcceptedP99Ms": 6.038839,
+      "medianDrainSeconds": 2.0
+    },
+    {
+      "targetRps": 200,
+      "passingRuns": 1,
+      "runs": 3,
+      "passed": false,
+      "medianAcceptedP99Ms": 132.26735683999996,
+      "medianDrainSeconds": 2.0
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+﻿variant,stage,runs,target_rps,median_accepted_qps,median_rejected_qps,median_observed_qps,median_attainment,median_accepted_p99_ms,median_rejected_p99_ms
+no-limit,baseline_0_5,3,2750.0,2703.767,0.0,2703.767,0.9832,4.871,0.0
+no-limit,near_capacity_0_9,3,4950.0,4933.267,0.0,4933.267,0.9966,89.665,0.0
+no-limit,overload_1_5,3,8250.0,6957.633,0.0,6957.633,0.8433,1737.414,0.0
+no-limit,overload_high,3,33000.0,8334.0,0.0,8334.0,0.2525,1554.299,0.0
+no-limit,recovery_0_5,3,2750.0,2971.133,0.0,2971.133,1.0804,1196.709,0.0
+rate-limit,baseline_0_5,3,2750.0,2746.367,0.0,2746.367,0.9987,1.041,0.0
+rate-limit,near_capacity_0_9,3,4950.0,4948.5,0.0,4948.5,0.9997,28.212,0.0
+rate-limit,overload_1_5,3,8250.0,5026.1,3281.9,8243.333,0.9992,548.11,523.111
+rate-limit,overload_high,3,33000.0,4925.433,21653.3,26578.733,0.8054,112.333,125.623
+rate-limit,recovery_0_5,3,2750.0,2755.6,0.0,2755.6,1.002,4.707,0.0

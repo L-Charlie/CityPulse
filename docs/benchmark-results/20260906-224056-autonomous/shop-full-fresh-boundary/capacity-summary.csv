@@ -1,0 +1,5 @@
+﻿target_rps,runs,passing_runs,median_actual_qps,attainment,median_dropped_iterations,median_p99_ms,error_rate,median_db_load,median_redis_query,median_rate_rejected,slo_pass
+4500,3,3,4500.117,1.0,0.0,1.539,0.0,0.0,0.0,0.0,True
+5000,3,3,5002.85,1.0006,0.0,49.752,0.0,0.0,0.0,0.0,True
+5500,3,2,5512.167,1.0022,0.0,55.292,0.0,0.0,0.0,0.0,True
+6000,3,1,6004.717,1.0008,0.0,102.863,0.0,0.0,0.0,0.0,False

@@ -1,0 +1,153 @@
+{
+  "label": "redis-shared",
+  "workload": "hotset",
+  "lastPassingTargetRps": 3000,
+  "firstFailingTargetRps": 3200,
+  "bounded": true,
+  "tested": [
+    {
+      "targetRps": 700,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "700",
+        "runs": "3",
+        "passing_runs": "3",
+        "median_actual_qps": "700.017",
+        "attainment": "1.0",
+        "median_dropped_iterations": "0.0",
+        "median_p99_ms": "1.455",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "42001.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    },
+    {
+      "targetRps": 1000,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "1000",
+        "runs": "3",
+        "passing_runs": "3",
+        "median_actual_qps": "1000.017",
+        "attainment": "1.0",
+        "median_dropped_iterations": "0.0",
+        "median_p99_ms": "1.458",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "60001.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    },
+    {
+      "targetRps": 1400,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "1400",
+        "runs": "3",
+        "passing_runs": "3",
+        "median_actual_qps": "1400.017",
+        "attainment": "1.0",
+        "median_dropped_iterations": "0.0",
+        "median_p99_ms": "1.421",
+        "error_rate": "0.0",
+        "median_db_load": "11.0",
+        "median_redis_query": "84001.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    },
+    {
+      "targetRps": 2000,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "2000",
+        "runs": "3",
+        "passing_runs": "3",
+        "median_actual_qps": "2000.0",
+        "attainment": "1.0",
+        "median_dropped_iterations": "0.0",
+        "median_p99_ms": "1.498",
+        "error_rate": "0.0",
+        "median_db_load": "10.0",
+        "median_redis_query": "120000.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    },
+    {
+      "targetRps": 2800,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "2800",
+        "runs": "3",
+        "passing_runs": "2",
+        "median_actual_qps": "2800.017",
+        "attainment": "1.0",
+        "median_dropped_iterations": "0.0",
+        "median_p99_ms": "1.972",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "168001.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    },
+    {
+      "targetRps": 3500,
+      "passed": false,
+      "aggregate": {
+        "target_rps": "3500",
+        "runs": "3",
+        "passing_runs": "0",
+        "median_actual_qps": "3389.183",
+        "attainment": "0.9683",
+        "median_dropped_iterations": "6651.0",
+        "median_p99_ms": "619.713",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "203351.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "False"
+      }
+    },
+    {
+      "targetRps": 3200,
+      "passed": false,
+      "aggregate": {
+        "target_rps": "3200",
+        "runs": "3",
+        "passing_runs": "0",
+        "median_actual_qps": "3184.25",
+        "attainment": "0.9951",
+        "median_dropped_iterations": "943.0",
+        "median_p99_ms": "185.845",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "191055.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "False"
+      }
+    },
+    {
+      "targetRps": 3000,
+      "passed": true,
+      "aggregate": {
+        "target_rps": "3000",
+        "runs": "3",
+        "passing_runs": "3",
+        "median_actual_qps": "2999.317",
+        "attainment": "0.9998",
+        "median_dropped_iterations": "42.0",
+        "median_p99_ms": "49.898",
+        "error_rate": "0.0",
+        "median_db_load": "0.0",
+        "median_redis_query": "179959.0",
+        "median_rate_rejected": "0.0",
+        "slo_pass": "True"
+      }
+    }
+  ]
+}
