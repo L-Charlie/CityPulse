@@ -41,6 +41,11 @@ application-*.yaml.bak
 .env
 .env.local
 .env.*.local
+tokens.txt
+
+# Project-local load-test binary (installed by bench/install_k6.sh)
+/tools/k6/k6
+__pycache__/
 
 ### Logs & Temp ###
 *.log
