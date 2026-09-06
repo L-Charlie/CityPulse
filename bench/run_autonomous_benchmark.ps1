@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume', 'Extend')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume', 'Extend', 'FreshLimit')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
@@ -8,7 +8,8 @@ param(
     [string]$ResumeResultRoot,
     [int]$DbUpperMaxRps = 20000,
     [int]$FullUpperMaxRps = 50000,
-    [int]$RateLimitRepeats = 3
+    [int]$RateLimitRepeats = 3,
+    [string]$FreshFullRates = '16800,18000,20000,22000,23500'
 )
 
 Set-StrictMode -Version Latest
@@ -226,6 +227,57 @@ function Invoke-ShopFixed {
     Invoke-Wsl $command
 }
 
+function Invoke-FreshFullBoundary {
+    param([int[]]$Rates, [int]$Repeats = 3)
+    if ($Rates.Count -lt 2) { throw 'Fresh full-cache boundary requires at least two rates.' }
+    if ($Repeats -lt 3) { throw 'Fresh full-cache boundary requires at least three repeats.' }
+
+    $output = "docs/benchmark-results/$RunStamp-autonomous/shop-full-fresh-boundary"
+    foreach ($rate in ($Rates | Sort-Object -Unique)) {
+        for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
+            Start-OwnedApplication "full-fresh-$rate-$repeat" @(
+                '--benchmark.seckill.seed-enabled=false', '--rate-limit.enabled=false',
+                '--cache.layers.bloom=true', '--cache.layers.caffeine=true',
+                '--cache.layers.redis=true', '--benchmark.redis.share-native-connection=true'
+            )
+            $command = "LABEL=full-fresh-boundary WORKLOAD=hotset RATES=$rate REPEATS=$Repeats " +
+                "RUN_SEQUENCE=${rate}:$repeat DURATION=60s WARMUP_DURATION=15s WARMUP_RATE=target " +
+                "CACHE_PREP=hot OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_capacity_matrix.sh"
+            Invoke-Wsl $command
+            Stop-OwnedApplication
+            Start-Sleep -Seconds 5
+        }
+    }
+
+    $capacityPath = Join-Path $ResultRoot 'shop-full-fresh-boundary\capacity-summary.csv'
+    $rows = @(Import-Csv -LiteralPath $capacityPath | Sort-Object { [int]$_.target_rps })
+    $lastPassing = $null
+    $firstFailing = $null
+    $passedAfterFailure = $false
+    foreach ($row in $rows) {
+        $passed = $row.slo_pass -eq 'True'
+        if ($null -eq $firstFailing -and $passed) {
+            $lastPassing = [int]$row.target_rps
+        } elseif ($null -eq $firstFailing) {
+            $firstFailing = [int]$row.target_rps
+        } elseif ($passed) {
+            $passedAfterFailure = $true
+        }
+    }
+    $decision = [ordered]@{
+        label = 'full-fresh-boundary'
+        workload = 'hotset'
+        method = 'fresh-java-process-per-repeat'
+        lastPassingTargetRps = if ($passedAfterFailure) { $null } else { $lastPassing }
+        firstFailingTargetRps = if ($passedAfterFailure) { $null } else { $firstFailing }
+        bounded = (-not $passedAfterFailure -and $null -ne $lastPassing -and $null -ne $firstFailing)
+        nonMonotonic = $passedAfterFailure
+        tested = $rows
+    }
+    $decision | ConvertTo-Json -Depth 8 |
+        Set-Content -LiteralPath (Join-Path $ResultRoot 'shop-full-fresh-boundary\fresh-decision.json') -Encoding UTF8
+}
+
 function Invoke-SeckillFinite {
     param([int]$Stock, [int]$Iterations)
     $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-finite"
@@ -328,6 +380,22 @@ try {
             '--cache.layers.redis=true', '--rate-limit.enabled=false'
         )
         Invoke-SeckillCorrectnessMatrix
+    } elseif ($Suite -eq 'FreshLimit') {
+        $freshRates = @($FreshFullRates -split ',' | ForEach-Object {
+            $parsed = 0
+            if (-not [int]::TryParse($_.Trim(), [ref]$parsed) -or $parsed -le 0) {
+                throw "Invalid FreshFullRates item: $_"
+            }
+            $parsed
+        })
+        Invoke-FreshFullBoundary -Rates $freshRates -Repeats 3
+        $freshDecisionPath = Join-Path $ResultRoot 'shop-full-fresh-boundary\fresh-decision.json'
+        $freshDecision = Get-Content -LiteralPath $freshDecisionPath -Raw | ConvertFrom-Json
+        if ($null -eq $freshDecision.lastPassingTargetRps) {
+            throw 'Fresh full-cache boundary has no monotonic passing target; rate-limit A/B cannot be anchored.'
+        }
+        Invoke-OverloadPair -Capacity ([int]$freshDecision.lastPassingTargetRps) `
+            -Repeats $RateLimitRepeats
     } elseif ($Suite -eq 'Extend') {
         if ($DbUpperMaxRps -lt 6500) { throw 'DbUpperMaxRps must be at least 6500.' }
         if ($FullUpperMaxRps -lt 12000) { throw 'FullUpperMaxRps must be at least 12000.' }
