@@ -258,6 +258,7 @@ if ($Suite -eq 'Validate') {
 }
 
 try {
+    & (Join-Path $PSScriptRoot 'start_project_dependencies.ps1')
     Ensure-Dependencies
     if (-not $SkipBuild) {
         Invoke-Checked 'mvn' @('test')

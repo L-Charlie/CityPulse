@@ -2,6 +2,13 @@
 
 主入口是 `run_autonomous_benchmark.ps1`。它使用独立端口 18081 管理自己启动的 Java 进程，不会关闭 IntelliJ 中的 8081 进程。
 
+依赖启动器是 `start_project_dependencies.ps1`。它复用现有环境：WSL Redis、Windows `MySQL80`、Windows Nginx，以及 Docker Desktop 中名为 `rmqnameserver`、`rmqbroker` 的已有容器，不创建新的服务镜像。
+
+```powershell
+# 只统一启动项目依赖
+.\bench\start_project_dependencies.ps1
+```
+
 ## 三种模式
 
 ```powershell
@@ -17,7 +24,7 @@
 
 Full 模式自动完成：
 
-1. 启动或等待 Docker Desktop，并启动已有 Redis、MySQL、RocketMQ NameServer/Broker 容器。
+1. 调用依赖启动器，按真实部署位置拉起 WSL Redis、MySQL80、Nginx 和已有 RocketMQ 容器。
 2. 执行测试、构建 JAR，并检查应用真实启动快照。
 3. 自动探测 WSL 访问 Windows 应用的可达地址，再切换 DB、Redis-shared、Redis-pool、Full 配置并重启脚本拥有的应用。
 4. 自适应寻找各读取链路拐点，并执行 1000 RPS 共同负载 A/B。
@@ -34,6 +41,7 @@ Full 模式自动完成：
 - 工具只创建新的测试券和订单，不自动删除历史数据库记录。
 - Full 模式可能把测试用户补充到 100000，并产生较多测试券和订单；这是有意保留的可审计数据。
 - 如果找不到现有容器或 3306、6379、9876、10911 未就绪，工具会在正式请求前停止。
+- Nginx 默认使用 `C:\workspace4vscode\hm\nginx-1.18.0\nginx.exe`；如位置变化，可给依赖启动器传入 `-NginxExecutable`。
 - `-SkipDockerDesktopStart` 可禁止脚本主动启动 Docker Desktop。
 - 独立端口如有遗留进程，只会在命令行同时匹配本项目 JAR 与压测管理开关时自动清理；其他占用者会触发停止保护。
 - 正常结束或异常退出都会再次检查并清理脚本启动的压测应用，不影响 IntelliJ 的 8081 实例。
