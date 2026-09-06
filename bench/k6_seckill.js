@@ -88,8 +88,8 @@ function classify(response) {
 
   const message = payload && payload.errorMsg ? String(payload.errorMsg) : '';
   if (message.includes('已抢完')) soldOut.add(1);
-  else if (message.includes('重复') || message.includes('不能重复购买')) duplicate.add(1);
   else if (message.includes('确认中')) uncertain.add(1);
+  else if (message.includes('重复') || message.includes('不能重复购买')) duplicate.add(1);
   else businessFailed.add(1);
 }
 
