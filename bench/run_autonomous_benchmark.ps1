@@ -13,6 +13,7 @@ $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RunStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ResultRoot = Join-Path $ProjectRoot "docs\benchmark-results\$RunStamp-autonomous"
 $AppProcess = $null
+$WslBaseUrl = $null
 
 function Test-TcpPort {
     param([int]$TargetPort)
@@ -88,6 +89,47 @@ function Stop-OwnedApplication {
     $script:AppProcess = $null
 }
 
+function Clear-StaleBenchmarkPort {
+    $listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+    if ($listeners.Count -eq 0) { return }
+    $expectedJar = (Resolve-Path (Join-Path $ProjectRoot 'target\cityPulse-0.0.1-SNAPSHOT.jar')).Path
+    foreach ($listener in $listeners) {
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+        $isOwnedBenchmark = $null -ne $owner -and
+            $owner.Name -eq 'java.exe' -and
+            $owner.CommandLine -like "*$expectedJar*" -and
+            $owner.CommandLine -like '*--benchmark.admin-enabled=true*'
+        if (-not $isOwnedBenchmark) {
+            throw "Port $Port is occupied by PID $($listener.OwningProcess), which is not an autonomous benchmark process."
+        }
+        Stop-Process -Id $listener.OwningProcess
+        Wait-Process -Id $listener.OwningProcess -Timeout 10 -ErrorAction SilentlyContinue
+        Write-Host "Stopped stale benchmark process PID $($listener.OwningProcess)."
+    }
+    if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+        throw "Port $Port is still occupied after stopping the stale benchmark process."
+    }
+}
+
+function Resolve-WslBaseUrl {
+    $routeText = ((& wsl.exe @('ip', 'route', 'show', 'default') 2>&1) -join "`n").Replace("`0", '')
+    $resolverText = ((& wsl.exe @('cat', '/etc/resolv.conf') 2>&1) -join "`n").Replace("`0", '')
+    $candidates = [Collections.Generic.List[string]]::new()
+    $candidates.Add('localhost')
+    foreach ($match in [regex]::Matches($routeText, 'default\s+via\s+(\d+(?:\.\d+){3})')) {
+        if (-not $candidates.Contains($match.Groups[1].Value)) { $candidates.Add($match.Groups[1].Value) }
+    }
+    foreach ($match in [regex]::Matches($resolverText, 'nameserver\s+(\d+(?:\.\d+){3})')) {
+        if (-not $candidates.Contains($match.Groups[1].Value)) { $candidates.Add($match.Groups[1].Value) }
+    }
+    foreach ($candidate in $candidates) {
+        $baseUrl = "http://${candidate}:$Port"
+        & wsl.exe @('curl', '-fsS', '--max-time', '2', "$baseUrl/stats/snapshot") 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $baseUrl }
+    }
+    throw "WSL cannot reach the application on Windows port $Port. Candidates: $($candidates -join ', ')"
+}
+
 function Start-OwnedApplication {
     param(
         [string]$Label,
@@ -95,6 +137,7 @@ function Start-OwnedApplication {
         [int]$ExpectedTokenCount = 0
     )
     Stop-OwnedApplication
+    Clear-StaleBenchmarkPort
     $jar = Join-Path $ProjectRoot 'target\cityPulse-0.0.1-SNAPSHOT.jar'
     if (-not (Test-Path -LiteralPath $jar)) { throw "Application jar not found: $jar" }
     $logDir = Join-Path $ResultRoot "app-$Label"
@@ -110,8 +153,9 @@ function Start-OwnedApplication {
     $deadline = (Get-Date).AddMinutes(5)
     do {
         if ($script:AppProcess.HasExited) {
-            $tail = Get-Content -LiteralPath (Join-Path $logDir 'stderr.log') -Tail 40 -ErrorAction SilentlyContinue
-            throw "Application exited during startup. $tail"
+            $stderrTail = Get-Content -LiteralPath (Join-Path $logDir 'stderr.log') -Tail 40 -ErrorAction SilentlyContinue
+            $stdoutTail = Get-Content -LiteralPath (Join-Path $logDir 'stdout.log') -Tail 40 -ErrorAction SilentlyContinue
+            throw "Application exited during startup.`nSTDERR: $stderrTail`nSTDOUT: $stdoutTail"
         }
         try {
             $snapshot = Invoke-RestMethod -Uri "http://localhost:$Port/stats/snapshot" -TimeoutSec 2
@@ -125,6 +169,8 @@ function Start-OwnedApplication {
                 }
                 $snapshot | ConvertTo-Json -Depth 8 |
                     Set-Content -LiteralPath (Join-Path $logDir 'startup-snapshot.json') -Encoding UTF8
+                $script:WslBaseUrl = Resolve-WslBaseUrl
+                Write-Host "WSL benchmark endpoint: $script:WslBaseUrl"
                 return
             }
         } catch { Start-Sleep -Seconds 2 }
@@ -143,7 +189,7 @@ function Invoke-ShopAdaptive {
     $output = "docs/benchmark-results/$RunStamp-autonomous/shop-$Label"
     $command = "python3 bench/adaptive_capacity.py --label $Label --workload hotset " +
         "--start-rps $StartRps --max-rps $MaxRps --repeats $Repeats " +
-        "--duration $Duration --warmup-duration 15s --base-url http://localhost:$Port " +
+        "--duration $Duration --warmup-duration 15s --base-url $WslBaseUrl " +
         "--output-dir $output"
     Invoke-Wsl $command
 }
@@ -157,16 +203,17 @@ function Invoke-ShopFixed {
     $output = "docs/benchmark-results/$RunStamp-autonomous/$Label"
     $command = "LABEL=$Label WORKLOAD=$Workload RATES=$Rate REPEATS=$Repeats " +
         "DURATION=$Duration WARMUP_DURATION=10s WARMUP_RATE=target CACHE_PREP=$CachePrep " +
-        "OUTPUT_DIR=$output BASE_URL=http://localhost:$Port bash bench/run_capacity_matrix.sh"
+        "OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_capacity_matrix.sh"
     Invoke-Wsl $command
 }
 
 function Invoke-SeckillFinite {
     param([int]$Stock, [int]$Iterations)
     $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-finite"
-    $command = "MODE=finite STOCK=$Stock ITERATIONS=$Iterations VUS=100 " +
+    $vus = [Math]::Min(100, $Iterations)
+    $command = "MODE=finite STOCK=$Stock ITERATIONS=$Iterations VUS=$vus " +
         "TOKEN_FILE=tokens.txt RUN_ID=finite-$RunStamp OUTPUT_DIR=$output " +
-        "BASE_URL=http://localhost:$Port bash bench/run_seckill_case.sh"
+        "BASE_URL=$WslBaseUrl bash bench/run_seckill_case.sh"
     Invoke-Wsl $command
 }
 
@@ -175,7 +222,7 @@ function Invoke-SeckillAdaptive {
     $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-capacity"
     $command = "python3 bench/adaptive_seckill.py --start-rps $StartRps " +
         "--max-rps $MaxRps --duration-seconds $DurationSeconds --repeats $Repeats " +
-        "--base-url http://localhost:$Port --token-file tokens.txt --output-dir $output"
+        "--base-url $WslBaseUrl --token-file tokens.txt --output-dir $output"
     Invoke-Wsl $command
 }
 
@@ -187,7 +234,7 @@ function Invoke-OverloadPair {
         '--cache.layers.caffeine=true', '--cache.layers.redis=true',
         '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=false'
     )
-    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=no-limit OUTPUT_DIR=$base/no-limit BASE_URL=http://localhost:$Port bash bench/run_overload_case.sh"
+    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=no-limit OUTPUT_DIR=$base/no-limit BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
     $limit = [Math]::Max(1, [Math]::Floor($Capacity * 0.9))
     Start-OwnedApplication 'full-rate-limit' @(
         '--benchmark.seckill.seed-enabled=false', '--cache.layers.bloom=true',
@@ -195,7 +242,7 @@ function Invoke-OverloadPair {
         '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=true',
         "--rate-limit.permits-per-second=$limit"
     )
-    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=rate-limit OUTPUT_DIR=$base/rate-limit BASE_URL=http://localhost:$Port bash bench/run_overload_case.sh"
+    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=rate-limit OUTPUT_DIR=$base/rate-limit BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
 }
 
 New-Item -ItemType Directory -Force -Path $ResultRoot | Out-Null
@@ -262,4 +309,5 @@ try {
     Write-Host "Benchmark completed: $ResultRoot"
 } finally {
     Stop-OwnedApplication
+    Clear-StaleBenchmarkPort
 }
