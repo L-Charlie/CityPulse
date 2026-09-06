@@ -1,17 +1,28 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
-    [switch]$SkipDockerDesktopStart
+    [switch]$SkipDockerDesktopStart,
+    [string]$ResumeResultRoot
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RunStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$ResultRoot = Join-Path $ProjectRoot "docs\benchmark-results\$RunStamp-autonomous"
+if ($Suite -eq 'Resume') {
+    if ([string]::IsNullOrWhiteSpace($ResumeResultRoot)) {
+        throw 'Resume requires -ResumeResultRoot pointing to an existing autonomous result directory.'
+    }
+    $ResultRoot = (Resolve-Path -LiteralPath $ResumeResultRoot).Path
+    if ((Split-Path -Leaf $ResultRoot) -match '^(\d{8}-\d{6})-autonomous$') {
+        $RunStamp = $Matches[1]
+    }
+} else {
+    $ResultRoot = Join-Path $ProjectRoot "docs\benchmark-results\$RunStamp-autonomous"
+}
 $AppProcess = $null
 $WslBaseUrl = $null
 
@@ -279,6 +290,7 @@ try {
         Invoke-SeckillFinite -Stock 50 -Iterations 80
         Invoke-ShopAdaptive -Label 'smoke-full' -StartRps 50 -MaxRps 50 -Duration '5s' -Repeats 1
     } else {
+        if ($Suite -eq 'Full') {
         $shopModes = @(
             @{ Label='db'; Start=1500; Max=5000; Args=@('--cache.layers.bloom=false','--cache.layers.caffeine=false','--cache.layers.redis=false','--benchmark.redis.share-native-connection=true') },
             @{ Label='redis-shared'; Start=700; Max=3500; Args=@('--cache.layers.bloom=false','--cache.layers.caffeine=false','--cache.layers.redis=true','--benchmark.redis.share-native-connection=true') },
@@ -296,8 +308,12 @@ try {
                 Invoke-ShopFixed -Label 'protection-logical-expiry' -Workload hotspot -Rate 500 -Duration '15s' -CachePrep logical-expired
             }
         }
+        }
 
         $decisionPath = Join-Path $ResultRoot 'shop-full\adaptive-decision.json'
+        if (-not (Test-Path -LiteralPath $decisionPath)) {
+            throw "Full-cache decision is missing; cannot continue remaining experiments: $decisionPath"
+        }
         $decision = Get-Content -LiteralPath $decisionPath -Raw | ConvertFrom-Json
         if ($null -eq $decision.lastPassingTargetRps) {
             throw 'Full-cache capacity has no passing target; rate-limit A/B cannot be anchored.'
