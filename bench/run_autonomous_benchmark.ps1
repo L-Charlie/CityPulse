@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
@@ -12,7 +12,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RunStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-if ($Suite -eq 'Resume') {
+if ($Suite -in @('Resume', 'CorrectnessResume')) {
     if ([string]::IsNullOrWhiteSpace($ResumeResultRoot)) {
         throw 'Resume requires -ResumeResultRoot pointing to an existing autonomous result directory.'
     }
@@ -297,7 +297,7 @@ try {
         )
         Invoke-SeckillFinite -Stock 50 -Iterations 80
         Invoke-ShopAdaptive -Label 'smoke-full' -StartRps 50 -MaxRps 50 -Duration '5s' -Repeats 1
-    } elseif ($Suite -eq 'Correctness') {
+    } elseif ($Suite -in @('Correctness', 'CorrectnessResume')) {
         Start-OwnedApplication -Label 'seckill-correctness' -ExpectedTokenCount 100000 -ExtraArguments @(
             '--benchmark.seckill.seed-enabled=true', '--benchmark.seckill.user-target=100000',
             '--cache.layers.bloom=true', '--cache.layers.caffeine=true',

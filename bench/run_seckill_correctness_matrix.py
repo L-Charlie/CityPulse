@@ -17,6 +17,8 @@ CASES = (
     {"name": "oversub-20x", "stock": 1_000, "iterations": 20_000, "vus": 1_000, "user_pool": 0},
     {"name": "persist-10k", "stock": 10_000, "iterations": 20_000, "vus": 1_000, "user_pool": 0},
     {"name": "persist-20k", "stock": 20_000, "iterations": 50_000, "vus": 2_000, "user_pool": 0},
+    {"name": "oversub-100x", "stock": 1_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
+    {"name": "persist-50k", "stock": 50_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
 )
 
 
@@ -42,31 +44,34 @@ def main():
         case_dir = output / case["name"]
         result_path = case_dir / "result.json"
         started = time.time()
-        env = os.environ.copy()
-        env.update({
-            "BASE_URL": args.base_url,
-            "MODE": "finite",
-            "STOCK": str(case["stock"]),
-            "ITERATIONS": str(case["iterations"]),
-            "VUS": str(case["vus"]),
-            "USER_POOL_SIZE": str(case["user_pool"]),
-            "FINITE_MAX_DURATION_SECONDS": "300",
-            "DRAIN_TIMEOUT_SECONDS": str(args.drain_timeout_seconds),
-            "TOKEN_FILE": args.token_file,
-            "RUN_ID": f"{args.run_prefix}-{case['name']}",
-            "OUTPUT_DIR": str(case_dir),
-        })
-        subprocess.run(
-            ["bash", "bench/run_seckill_case.sh"],
-            cwd=root,
-            env=env,
-            check=True,
-        )
+        reused_existing = result_path.exists()
+        if not reused_existing:
+            env = os.environ.copy()
+            env.update({
+                "BASE_URL": args.base_url,
+                "MODE": "finite",
+                "STOCK": str(case["stock"]),
+                "ITERATIONS": str(case["iterations"]),
+                "VUS": str(case["vus"]),
+                "USER_POOL_SIZE": str(case["user_pool"]),
+                "FINITE_MAX_DURATION_SECONDS": "300",
+                "DRAIN_TIMEOUT_SECONDS": str(args.drain_timeout_seconds),
+                "TOKEN_FILE": args.token_file,
+                "RUN_ID": f"{args.run_prefix}-{case['name']}",
+                "OUTPUT_DIR": str(case_dir),
+            })
+            subprocess.run(
+                ["bash", "bench/run_seckill_case.sh"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
         result = json.loads(result_path.read_text(encoding="utf-8"))
         results.append({
             "case": case,
             "passed": bool(result.get("passed")),
             "elapsedSeconds": round(time.time() - started, 3),
+            "reusedExistingResult": reused_existing,
             "result": result,
         })
         write_summary(output, results, completed=False)
