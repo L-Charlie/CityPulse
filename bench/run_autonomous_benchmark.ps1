@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume', 'Extend', 'FreshLimit')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness', 'CorrectnessResume', 'Extend', 'FreshLimit', 'LimitOnly')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
@@ -9,6 +9,7 @@ param(
     [int]$DbUpperMaxRps = 20000,
     [int]$FullUpperMaxRps = 50000,
     [int]$RateLimitRepeats = 3,
+    [int]$RateLimitCapacity = 0,
     [string]$FreshFullRates = '16800,18000,20000,22000,23500'
 )
 
@@ -382,6 +383,11 @@ try {
             '--cache.layers.redis=true', '--rate-limit.enabled=false'
         )
         Invoke-SeckillCorrectnessMatrix
+    } elseif ($Suite -eq 'LimitOnly') {
+        if ($RateLimitCapacity -le 0) {
+            throw 'LimitOnly requires a positive -RateLimitCapacity from a validated capacity boundary.'
+        }
+        Invoke-OverloadPair -Capacity $RateLimitCapacity -Repeats $RateLimitRepeats
     } elseif ($Suite -eq 'FreshLimit') {
         $freshRates = @($FreshFullRates -split ',' | ForEach-Object {
             $parsed = 0
