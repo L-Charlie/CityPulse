@@ -13,4 +13,14 @@ import com.baomidou.mybatisplus.extension.service.IService;
  */
 public interface IVoucherOrderService extends IService<VoucherOrder> {
 
+    enum CreateResult {
+        CREATED,
+        ALREADY_EXISTS
+    }
+
+    /**
+     * 幂等创建秒杀订单。
+     * 同一订单重复投递返回 ALREADY_EXISTS；订单 ID 对应的业务内容不一致时抛出异常。
+     */
+    CreateResult createVoucherOrderIdempotently(VoucherOrder voucherOrder);
 }
