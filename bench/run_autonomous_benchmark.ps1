@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume')]
+    [ValidateSet('Validate', 'Smoke', 'Full', 'Resume', 'Correctness')]
     [string]$Suite = 'Validate',
     [int]$Port = 18081,
     [switch]$SkipBuild,
@@ -242,6 +242,14 @@ function Invoke-SeckillAdaptive {
     Invoke-Wsl $command
 }
 
+function Invoke-SeckillCorrectnessMatrix {
+    $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-correctness-matrix"
+    $command = "python3 bench/run_seckill_correctness_matrix.py " +
+        "--base-url $WslBaseUrl --token-file tokens.txt --output-dir $output " +
+        "--run-prefix correctness-$RunStamp"
+    Invoke-Wsl $command
+}
+
 function Invoke-OverloadPair {
     param([int]$Capacity)
     $base = "docs/benchmark-results/$RunStamp-autonomous/rate-limit"
@@ -289,6 +297,13 @@ try {
         )
         Invoke-SeckillFinite -Stock 50 -Iterations 80
         Invoke-ShopAdaptive -Label 'smoke-full' -StartRps 50 -MaxRps 50 -Duration '5s' -Repeats 1
+    } elseif ($Suite -eq 'Correctness') {
+        Start-OwnedApplication -Label 'seckill-correctness' -ExpectedTokenCount 100000 -ExtraArguments @(
+            '--benchmark.seckill.seed-enabled=true', '--benchmark.seckill.user-target=100000',
+            '--cache.layers.bloom=true', '--cache.layers.caffeine=true',
+            '--cache.layers.redis=true', '--rate-limit.enabled=false'
+        )
+        Invoke-SeckillCorrectnessMatrix
     } else {
         if ($Suite -eq 'Full') {
         $shopModes = @(

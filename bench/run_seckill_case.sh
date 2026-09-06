@@ -10,6 +10,8 @@ ITERATIONS="${ITERATIONS:-1000}"
 VUS="${VUS:-100}"
 PRE_ALLOCATED_VUS="${PRE_ALLOCATED_VUS:-200}"
 MAX_VUS="${MAX_VUS:-3000}"
+USER_POOL_SIZE="${USER_POOL_SIZE:-0}"
+FINITE_MAX_DURATION_SECONDS="${FINITE_MAX_DURATION_SECONDS:-300}"
 STOCK="${STOCK:-2000}"
 TOKEN_FILE="${TOKEN_FILE:-tokens.txt}"
 RUN_ID="${RUN_ID:-seckill-$(date +%Y%m%d-%H%M%S)}"
@@ -19,8 +21,14 @@ DRAIN_TIMEOUT_SECONDS="${DRAIN_TIMEOUT_SECONDS:-120}"
 [[ "$MODE" == "capacity" || "$MODE" == "finite" ]] || { echo "MODE must be capacity or finite" >&2; exit 2; }
 [[ -x "$K6_BIN" ]] || { echo "k6 not found: $K6_BIN" >&2; exit 2; }
 [[ -f "$TOKEN_FILE" ]] || { echo "token file not found: $TOKEN_FILE" >&2; exit 2; }
+if (( USER_POOL_SIZE > 0 && STOCK < USER_POOL_SIZE )); then
+  echo "duplicate-user mode requires STOCK >= USER_POOL_SIZE for deterministic classification" >&2
+  exit 3
+fi
 
-if [[ "$MODE" == "capacity" ]]; then
+if (( USER_POOL_SIZE > 0 )); then
+  required_tokens="$USER_POOL_SIZE"
+elif [[ "$MODE" == "capacity" ]]; then
   required_tokens=$((TARGET_RPS * DURATION_SECONDS))
 else
   required_tokens="$ITERATIONS"
@@ -64,6 +72,8 @@ curl -fsS -X POST "$BASE_URL/stats/reset" > "$OUTPUT_DIR/reset.json"
   -e "TARGET_RPS=$TARGET_RPS" -e "DURATION_SECONDS=$DURATION_SECONDS" \
   -e "ITERATIONS=$ITERATIONS" -e "VUS=$VUS" \
   -e "PRE_ALLOCATED_VUS=$PRE_ALLOCATED_VUS" -e "MAX_VUS=$MAX_VUS" \
+  -e "USER_POOL_SIZE=$USER_POOL_SIZE" \
+  -e "FINITE_MAX_DURATION_SECONDS=$FINITE_MAX_DURATION_SECONDS" \
   -e "TOKEN_FILE=$token_file_absolute" -e "SUMMARY_JSON=$summary_json" \
   bench/k6_seckill.js | tee "$raw_output"
 
@@ -97,6 +107,7 @@ python3 bench/parse_seckill_result.py \
   --summary "$summary_json" --status "$status_json" --output "$result_json" \
   --mode "$MODE" --stock "$STOCK" --target-rps "$TARGET_RPS" \
   --duration-seconds "$DURATION_SECONDS" --iterations "$ITERATIONS" \
+  --user-pool-size "$USER_POOL_SIZE" \
   --drain-seconds "$drain_seconds"
 
 echo "completed: $OUTPUT_DIR"

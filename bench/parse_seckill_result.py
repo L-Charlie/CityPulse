@@ -25,11 +25,13 @@ def main():
     parser.add_argument("--target-rps", type=int, default=0)
     parser.add_argument("--duration-seconds", type=int, default=0)
     parser.add_argument("--iterations", type=int, default=0)
+    parser.add_argument("--user-pool-size", type=int, default=0)
     parser.add_argument("--drain-seconds", type=float, required=True)
     args = parser.parse_args()
 
     summary = json.loads(Path(args.summary).read_text(encoding="utf-8"))
     status = payload(args.status)
+    load_duration_ms = float(summary.get("state", {}).get("testRunDurationMs", 0) or 0)
     requests = int(metric(summary, "http_reqs"))
     dropped = int(metric(summary, "dropped_iterations"))
     accepted = int(metric(summary, "seckill_accepted"))
@@ -50,9 +52,21 @@ def main():
     malformed_responses = int(metric(summary, "seckill_malformed_response"))
     token_exhausted = int(metric(summary, "seckill_token_exhausted"))
     accepted_p99 = metric(summary, "seckill_accepted_latency", "p(99)", None)
+    if args.mode == "capacity":
+        expected_accepted = expected_arrivals
+        expected_duplicate = 0
+        expected_sold_out = 0
+    elif args.user_pool_size > 0:
+        expected_accepted = min(args.stock, args.user_pool_size)
+        expected_duplicate = args.iterations - args.user_pool_size
+        expected_sold_out = 0
+    else:
+        expected_accepted = min(args.stock, args.iterations)
+        expected_duplicate = 0
+        expected_sold_out = max(0, args.iterations - args.stock)
+    redis_stock = int(status.get("redisStock", -1))
     clean_client_result = (
-        duplicate == 0
-        and uncertain_responses == 0
+        uncertain_responses == 0
         and auth_failed == 0
         and business_failed == 0
         and malformed_responses == 0
@@ -63,11 +77,15 @@ def main():
         int(status.get("mqSendUncertain", 0) or 0) == 0
         and int(status.get("reservationRollbackFailed", 0) or 0) == 0
         and int(status.get("orderPersistFailed", 0) or 0) == 0
+        and redis_stock >= 0
+        and redis_stock == args.stock - effective_reservations
         and accepted == effective_reservations
         and int(status.get("mqSendOk", 0) or 0) == effective_reservations
         and ordered_users == effective_reservations
         and database_orders == effective_reservations
         and distinct_users == database_orders
+        and int(status.get("orderPersisted", 0) or 0) == database_orders
+        and int(status.get("duplicateConsumed", 0) or 0) == 0
     )
     capacity_pass = (
         args.mode != "capacity"
@@ -86,8 +104,9 @@ def main():
         or (
             requests == args.iterations
             and dropped == 0
-            and accepted == min(args.stock, args.iterations)
-            and sold_out == max(0, args.iterations - args.stock)
+            and accepted == expected_accepted
+            and sold_out == expected_sold_out
+            and duplicate == expected_duplicate
             and clean_client_result
         )
     )
@@ -96,8 +115,17 @@ def main():
         "mode": args.mode,
         "voucherId": status.get("voucherId"),
         "stock": args.stock,
+        "userPoolSize": args.user_pool_size,
+        "expectedAccepted": expected_accepted,
+        "expectedSoldOut": expected_sold_out,
+        "expectedDuplicate": expected_duplicate,
         "expectedArrivals": expected_arrivals,
         "httpRequests": requests,
+        "loadDurationMs": load_duration_ms,
+        "averageRequestRate": (
+            round(requests * 1000 / load_duration_ms, 3)
+            if load_duration_ms > 0 else None
+        ),
         "attainment": round(attainment, 6),
         "droppedIterations": dropped,
         "accepted": accepted,
@@ -114,7 +142,7 @@ def main():
         "effectiveReservations": effective_reservations,
         "mqSendOk": int(status.get("mqSendOk", 0) or 0),
         "mqSendUncertain": int(status.get("mqSendUncertain", 0) or 0),
-        "redisStock": status.get("redisStock"),
+        "redisStock": redis_stock,
         "orderedSetSize": ordered_users,
         "databaseOrders": database_orders,
         "databaseDistinctUsers": distinct_users,

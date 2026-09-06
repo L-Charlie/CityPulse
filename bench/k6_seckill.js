@@ -12,6 +12,8 @@ const iterations = Number(__ENV.ITERATIONS || 1000);
 const vus = Number(__ENV.VUS || 100);
 const preAllocatedVUs = Number(__ENV.PRE_ALLOCATED_VUS || 200);
 const maxVUs = Number(__ENV.MAX_VUS || 3000);
+const userPoolSize = Number(__ENV.USER_POOL_SIZE || 0);
+const finiteMaxDurationSeconds = Number(__ENV.FINITE_MAX_DURATION_SECONDS || 300);
 const tokenFile = __ENV.TOKEN_FILE || '../tokens.txt';
 
 if (!voucherId) throw new Error('VOUCHER_ID is required');
@@ -20,6 +22,9 @@ const tokens = open(tokenFile)
   .map((token) => token.trim())
   .filter((token) => token.length > 0);
 if (tokens.length === 0) throw new Error(`No tokens loaded from ${tokenFile}`);
+if (userPoolSize < 0 || userPoolSize > tokens.length) {
+  throw new Error(`USER_POOL_SIZE must be between 0 and ${tokens.length}`);
+}
 
 const accepted = new Counter('seckill_accepted');
 const soldOut = new Counter('seckill_sold_out');
@@ -44,7 +49,7 @@ const finiteScenario = {
   executor: 'shared-iterations',
   vus,
   iterations,
-  maxDuration: `${Math.max(60, durationSeconds)}s`,
+  maxDuration: `${Math.max(finiteMaxDurationSeconds, durationSeconds)}s`,
 };
 
 export const options = {
@@ -86,7 +91,8 @@ function classify(response) {
 }
 
 export default function () {
-  const tokenIndex = Number(exec.scenario.iterationInTest);
+  const iterationIndex = Number(exec.scenario.iterationInTest);
+  const tokenIndex = userPoolSize > 0 ? iterationIndex % userPoolSize : iterationIndex;
   if (tokenIndex >= tokens.length) {
     tokenExhausted.add(1);
     return;
