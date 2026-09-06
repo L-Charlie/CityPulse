@@ -211,23 +211,23 @@
       <h2>项目亮点</h2>
       <ul>
         <li><strong>构建可编排多级缓存：</strong>统一实现 Bloom Filter → Caffeine → Redis 逻辑过期 → MySQL 的热点读链路，加入空值缓存、随机 TTL、token 锁、Lua 安全解锁、double-check 与异步刷新，覆盖缓存穿透、击穿和热点过期问题。</li>
-        <li><strong>用可审计压测验证优化效果：</strong>基于 k6 固定到达率、三轮门禁和业务埋点做同负载 A/B；在 1000 RPS 下将 P99 从纯 DB 的 <strong>1.286ms</strong> 降至 <strong>0.772ms</strong>（约 -40%），30 秒 MySQL 查询从约 <strong>3 万次降为 0</strong>；全缓存稳定验证到 <strong>9000 RPS</strong> 测试上限。</li>
-        <li><strong>定位 Redis 连接模型瓶颈：</strong>发现仅配置 Lettuce pool 不等于普通 GET 使用多连接，通过共享连接 / 真池化单变量 A/B，将 Redis-only 最后通过档从 <strong>3000 RPS</strong> 提升至 <strong>3400 RPS</strong>，并明确连接池收益主要出现在接近饱和阶段。</li>
-        <li><strong>验证缓存保护而非停留在推断：</strong>冷热点与逻辑过期实验均以约 7501 次请求验证每轮仅 <strong>1 次 DB 回源</strong>；50% 无效 ID 场景中，每轮约 3 万请求有约 1.5 万次被 Bloom 直接拒绝。</li>
-        <li><strong>完善 Redis + MQ 秒杀链路：</strong>使用 Lua 原子完成库存预扣和一人一单，以时间戳 + Redis 每日序列生成全局订单 ID，RocketMQ 异步落单并按 orderId 幂等消费；建立 9 组自动对账矩阵，最高验证 <strong>10 万请求、2000 VU、5 万订单</strong>，Redis 预扣、MQ SEND_OK 与 MySQL 订单表数量一致。</li>
+        <li><strong>用可审计压测量化优化：</strong>基于 k6 固定到达率、独立 JVM 稳态窗口、三轮联合 SLO 和业务埋点，将全缓存拐点由纯 DB 的 <strong>3600～3800 RPS</strong> 提升至 <strong>5500～6000 RPS</strong>，按最后通过档提高约 <strong>52.8%</strong>；同 1000 RPS 下 P99 从 1.286ms 降至 0.772ms（约 -40%），30 秒 MySQL 查询从约 3 万次降为 0。</li>
+        <li><strong>定位并验证缓存瓶颈与保护：</strong>通过共享连接 / 真池化单变量 A/B，将 Redis-only 最后通过档从 <strong>3000</strong> 提升至 <strong>3400 RPS</strong>；冷热点与逻辑过期场景每轮约 7501 次请求仅 1 次 DB 回源，50% 无效 ID 被 Bloom 按预期拦截。</li>
+        <li><strong>完成右侧过载限流 A/B：</strong>按 4950/s 令牌率，在 33000 RPS 高压下将放行请求 P99 三轮中位数从 <strong>1554ms</strong> 降至 <strong>112ms</strong>，恢复段从 1197ms 降至 4.7ms；识别应用层限流仍可能受连接层洪峰影响，提出网关 + 实例两级限流。</li>
+        <li><strong>完善 Redis + MQ 秒杀链路：</strong>Lua 原子预扣与一人一单、时间戳 + Redis 日序列全局 ID、RocketMQ 异步落单和 orderId 幂等消费；百万次重复请求仍仅生成预期订单，并在 10 万次预占测试中定位 <strong>142 次 MQ 发送不确定</strong>，明确可靠事件与对账补偿方向。</li>
       </ul>
 
       <div class="metric-grid">
+        <div class="metric"><b>+52.8%</b><span>保守稳定容量</span></div>
         <div class="metric"><b>-40.0%</b><span>同 1000 RPS 的 P99</span></div>
-        <div class="metric"><b>30,001 → 0</b><span>30 秒 DB 查询次数</span></div>
-        <div class="metric"><b>100,000</b><span>秒杀最高验证请求数</span></div>
+        <div class="metric"><b>1,000,000</b><span>一人一单验证请求数</span></div>
       </div>
 
       <div class="copy-block">
         <h3>精简成三条时，使用这一版</h3>
         <p>1. 设计 Bloom + Caffeine + Redis 逻辑过期 + MySQL 多级缓存，以 token 锁、Lua 解锁、空值缓存和异步刷新治理穿透与击穿；同 1000 RPS 下 P99 下降约 40%，DB 查询从 30001 降为 0。</p>
-        <p>2. 使用 k6 固定到达率、三轮 SLO 和业务埋点建立性能矩阵；全缓存稳定验证到 9000 RPS 测试上限，并通过单变量 A/B 将 Redis-only 最后通过档从 3000 提升至 3400 RPS。</p>
-        <p>3. 基于 Redis Lua + RocketMQ 实现秒杀预扣、全局 ID、异步落单和消费幂等；9 组正确性场景最高验证 10 万请求、2000 VU 和 5 万订单，Redis、MQ 与订单表自动对账一致。</p>
+        <p>2. 使用 k6 固定到达率、独立稳态窗口和三轮联合 SLO 建立性能矩阵；全缓存拐点从纯 DB 的 3600～3800 提升到 5500～6000 RPS，按最后通过档提高约 52.8%；令牌桶在右侧过载下显著改善 P99 与恢复。</p>
+        <p>3. 基于 Redis Lua + RocketMQ 实现秒杀预扣、全局 ID、异步落单和消费幂等；百万次重复请求守住一人一单，并由 10 万次预占测试定位 142 次 MQ 发送不确定，提出可靠事件与补偿方案。</p>
       </div>
     </section>
 
@@ -237,7 +237,7 @@
       <p class="subtitle">这一页不必投递，用来防止面试时把真实成果说过头。</p>
 
       <div class="note">
-        <strong>最重要：</strong>9000 RPS 是全缓存本轮“已通过的最高测试档”，不是系统最大容量。纯 DB 的 5000 RPS 也没有撞到失败档，所以不能计算精确容量提升百分比。
+        <strong>最重要：</strong>3600～3800 与 5500～6000 RPS 是当前机器、当前联合 SLO 下的保守拐点，不是任何环境通用的最大 QPS；52.8% 按双方最后通过档 3600 与 5500 计算。
       </div>
 
       <h2>可以说 / 不要说</h2>
@@ -248,8 +248,8 @@
         <tbody>
           <tr>
             <td>缓存容量</td>
-            <td>全缓存三轮稳定验证到 9000 RPS，尚未触达上限。</td>
-            <td>全缓存最大容量是 9000 RPS；容量提高 80%。</td>
+            <td>纯 DB 拐点 3600～3800，全缓存 5500～6000 RPS；最后通过档提高约 52.8%。</td>
+            <td>任何机器的全缓存最大容量都是 6000 RPS；偶发 16500 就是稳定容量。</td>
           </tr>
           <tr>
             <td>Redis-only</td>
@@ -263,17 +263,17 @@
           </tr>
           <tr>
             <td>限流</td>
-            <td>令牌桶完成 8100/s 整形并正确返回 429。</td>
-            <td>限流已经证明 27000 RPS 下可防雪崩；不限流组当时仍然健康。</td>
+            <td>4950/s 令牌桶在 33000 RPS 高压下显著改善三轮 P99 中位数和恢复段。</td>
+            <td>开启限流后 33000 RPS 稳定不雪崩；其中一轮仍被连接层拖垮。</td>
           </tr>
           <tr>
             <td>秒杀</td>
-            <td>当前边界内，Redis 预扣、MQ 成功数和 MySQL 订单表对账一致。</td>
+            <td>两组百万请求守住一人一单，5 万条完整落库通过。</td>
             <td>Redis 与 MySQL 库存一致；消费者当前没有扣 MySQL 库存。</td>
           </tr>
           <tr>
             <td>正确性</td>
-            <td>9 组单轮场景中未观察到超卖、重复订单和已确认消息丢单。</td>
+            <td>12 组中 11 组通过；10 万预占发现 142 次 MQ 发送不确定。</td>
             <td>任何故障和任意规模下都绝不超卖、绝不丢消息。</td>
           </tr>
         </tbody>
@@ -283,9 +283,9 @@
       <ul>
         <li>秒杀入口在 Lua 前仍查询 MySQL 活动元数据，固定到达率拐点为 150～200 RPS。</li>
         <li>MySQL 建表 SQL 尚无 <code>(user_id, voucher_id)</code> 联合唯一索引；一人一单主要由 Redis Lua 保证。</li>
-        <li>MQ 发送异常存在“是否已送达不确定”窗口，生产需要状态查询、定时对账和补偿。</li>
+        <li>10 万条持久化实测中出现 142 次 MQ 发送结果不确定；生产需要状态查询、可靠事件、定时对账和补偿。</li>
         <li>当前本地缓存与 Bloom 是单实例状态，多实例生产环境需要失效广播和重建协调。</li>
-        <li>正确性矩阵每个场景只跑一轮；最高档和 73 秒对账异常场景仍应补三轮复测。</li>
+        <li>正确性矩阵每个场景只跑一轮；百万级通过证明本轮规模边界，不代表所有故障下永久一致。</li>
       </ul>
 
       <h2>证据入口</h2>
