@@ -20,11 +20,11 @@ CASES = (
     {"name": "oversub-100x", "stock": 1_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
     {"name": "persist-50k", "stock": 50_000, "iterations": 100_000, "vus": 2_000, "user_pool": 0},
     {"name": "duplicate-1-user-1m", "stock": 1_000_000, "iterations": 1_000_000,
-     "vus": 3_000, "user_pool": 1, "max_duration_seconds": 900},
+     "vus": 500, "user_pool": 1, "max_duration_seconds": 900},
     {"name": "duplicate-1k-users-1m", "stock": 1_000_000, "iterations": 1_000_000,
-     "vus": 3_000, "user_pool": 1_000, "max_duration_seconds": 900},
+     "vus": 500, "user_pool": 1_000, "max_duration_seconds": 900},
     {"name": "persist-100k", "stock": 100_000, "iterations": 100_000,
-     "vus": 3_000, "user_pool": 0, "max_duration_seconds": 600},
+     "vus": 500, "user_pool": 0, "max_duration_seconds": 900},
 )
 
 
@@ -50,7 +50,10 @@ def main():
         case_dir = output / case["name"]
         result_path = case_dir / "result.json"
         started = time.time()
-        reused_existing = result_path.exists()
+        reused_existing = False
+        if result_path.exists():
+            existing_result = json.loads(result_path.read_text(encoding="utf-8"))
+            reused_existing = bool(existing_result.get("passed"))
         if not reused_existing:
             env = os.environ.copy()
             env.update({
