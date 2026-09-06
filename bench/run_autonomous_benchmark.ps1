@@ -10,6 +10,7 @@ param(
     [int]$FullUpperMaxRps = 50000,
     [int]$RateLimitRepeats = 3,
     [int]$RateLimitCapacity = 0,
+    [double]$RateLimitHighFactor = 6.0,
     [string]$FreshFullRates = '16800,18000,20000,22000,23500'
 )
 
@@ -313,7 +314,8 @@ function Invoke-OverloadCase {
         [int]$Capacity,
         [int]$Repeat,
         [int]$TotalRepeats,
-        [bool]$LimiterEnabled
+        [bool]$LimiterEnabled,
+        [double]$HighFactor
     )
     $base = "docs/benchmark-results/$RunStamp-autonomous/rate-limit"
     $variant = if ($LimiterEnabled) { 'rate-limit' } else { 'no-limit' }
@@ -333,17 +335,17 @@ function Invoke-OverloadCase {
         $arguments += "--rate-limit.permits-per-second=$limit"
     }
     Start-OwnedApplication "full-$variant-$Repeat" $arguments
-    Invoke-Wsl "PRE_ALLOCATED_VUS=2000 MAX_VUS=10000 BASELINE_CAPACITY=$Capacity LABEL=$variant OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
+    Invoke-Wsl "PRE_ALLOCATED_VUS=2000 MAX_VUS=10000 HIGH_OVERLOAD_FACTOR=$HighFactor BASELINE_CAPACITY=$Capacity LABEL=$variant OUTPUT_DIR=$output BASE_URL=$WslBaseUrl bash bench/run_overload_case.sh"
 }
 
 function Invoke-OverloadPair {
-    param([int]$Capacity, [int]$Repeats = 1)
+    param([int]$Capacity, [int]$Repeats = 1, [double]$HighFactor = 6.0)
     if ($Repeats -le 0) { throw 'Overload repeats must be greater than zero.' }
     for ($repeat = 1; $repeat -le $Repeats; $repeat++) {
         $variants = if ($repeat % 2 -eq 1) { @($false, $true) } else { @($true, $false) }
         foreach ($enabled in $variants) {
             Invoke-OverloadCase -Capacity $Capacity -Repeat $repeat `
-                -TotalRepeats $Repeats -LimiterEnabled $enabled
+                -TotalRepeats $Repeats -LimiterEnabled $enabled -HighFactor $HighFactor
         }
     }
 }
@@ -387,7 +389,8 @@ try {
         if ($RateLimitCapacity -le 0) {
             throw 'LimitOnly requires a positive -RateLimitCapacity from a validated capacity boundary.'
         }
-        Invoke-OverloadPair -Capacity $RateLimitCapacity -Repeats $RateLimitRepeats
+        Invoke-OverloadPair -Capacity $RateLimitCapacity -Repeats $RateLimitRepeats `
+            -HighFactor $RateLimitHighFactor
     } elseif ($Suite -eq 'FreshLimit') {
         $freshRates = @($FreshFullRates -split ',' | ForEach-Object {
             $parsed = 0
@@ -403,7 +406,7 @@ try {
             throw 'Fresh full-cache boundary has no monotonic passing target; rate-limit A/B cannot be anchored.'
         }
         Invoke-OverloadPair -Capacity ([int]$freshDecision.lastPassingTargetRps) `
-            -Repeats $RateLimitRepeats
+            -Repeats $RateLimitRepeats -HighFactor $RateLimitHighFactor
     } elseif ($Suite -eq 'Extend') {
         if ($DbUpperMaxRps -lt 6500) { throw 'DbUpperMaxRps must be at least 6500.' }
         if ($FullUpperMaxRps -lt 12000) { throw 'FullUpperMaxRps must be at least 12000.' }
@@ -428,7 +431,7 @@ try {
             throw 'Full-cache upper scan has no passing target; rate-limit A/B cannot be anchored.'
         }
         Invoke-OverloadPair -Capacity ([int]$upperDecision.lastPassingTargetRps) `
-            -Repeats $RateLimitRepeats
+            -Repeats $RateLimitRepeats -HighFactor $RateLimitHighFactor
     } else {
         if ($Suite -eq 'Full') {
         $shopModes = @(
