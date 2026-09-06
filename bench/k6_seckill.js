@@ -2,6 +2,7 @@ import http from 'k6/http';
 import exec from 'k6/execution';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
+import { SharedArray } from 'k6/data';
 
 const baseUrl = __ENV.BASE_URL || 'http://localhost:18081';
 const voucherId = __ENV.VOUCHER_ID;
@@ -17,10 +18,12 @@ const finiteMaxDurationSeconds = Number(__ENV.FINITE_MAX_DURATION_SECONDS || 300
 const tokenFile = __ENV.TOKEN_FILE || '../tokens.txt';
 
 if (!voucherId) throw new Error('VOUCHER_ID is required');
-const tokens = open(tokenFile)
-  .split(/\r?\n/)
-  .map((token) => token.trim())
-  .filter((token) => token.length > 0);
+const tokens = new SharedArray('seckill-user-tokens', () =>
+  open(tokenFile)
+    .split(/\r?\n/)
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0)
+);
 if (tokens.length === 0) throw new Error(`No tokens loaded from ${tokenFile}`);
 if (userPoolSize < 0 || userPoolSize > tokens.length) {
   throw new Error(`USER_POOL_SIZE must be between 0 and ${tokens.length}`);
