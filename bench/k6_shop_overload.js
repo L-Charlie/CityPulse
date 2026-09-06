@@ -1,11 +1,13 @@
 import http from 'k6/http';
+import exec from 'k6/execution';
 import { check } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
 const baseUrl = __ENV.BASE_URL || 'http://localhost:8081';
 const capacity = Number(__ENV.BASELINE_CAPACITY || 10000);
 const stageSeconds = Number(__ENV.STAGE_SECONDS || 30);
-const stageDuration = `${stageSeconds}s`;
+const rampSeconds = Number(__ENV.RAMP_SECONDS || 20);
+const transitionSeconds = Number(__ENV.TRANSITION_SECONDS || 10);
 const preAllocatedVUs = Number(__ENV.PRE_ALLOCATED_VUS || 500);
 const maxVUs = Number(__ENV.MAX_VUS || 3000);
 const highOverloadFactor = Number(__ENV.HIGH_OVERLOAD_FACTOR || 3.0);
@@ -16,27 +18,28 @@ const accepted = new Counter('accepted_requests');
 const rejected = new Counter('rejected_requests');
 const unexpected = new Rate('unexpected_responses');
 
-function stage(rateFactor, startFactor, name) {
-  return {
-      executor: 'constant-arrival-rate',
-      rate: Math.round(capacity * rateFactor),
-      timeUnit: '1s',
-      duration: stageDuration,
-      startTime: `${stageSeconds * startFactor}s`,
-      preAllocatedVUs,
-      maxVUs,
-      tags: { load_stage: name },
-  };
-}
-
 export const options = {
   summaryTrendStats: ['avg', 'med', 'p(90)', 'p(95)', 'p(99)', 'p(99.9)', 'max'],
   scenarios: {
-    baseline_0_5: stage(0.5, 0, 'baseline_0_5'),
-    near_capacity_0_9: stage(0.9, 1, 'near_capacity_0_9'),
-    overload_1_5: stage(1.5, 2, 'overload_1_5'),
-    overload_high: stage(highOverloadFactor, 3, 'overload_high'),
-    recovery_0_5: stage(0.5, 4, 'recovery_0_5'),
+    overload: {
+      executor: 'ramping-arrival-rate',
+      startRate: Math.min(1000, Math.round(capacity * 0.5)),
+      timeUnit: '1s',
+      preAllocatedVUs,
+      maxVUs,
+      stages: [
+        { duration: `${rampSeconds}s`, target: Math.round(capacity * 0.5) },
+        { duration: `${stageSeconds}s`, target: Math.round(capacity * 0.5) },
+        { duration: `${transitionSeconds}s`, target: Math.round(capacity * 0.9) },
+        { duration: `${stageSeconds}s`, target: Math.round(capacity * 0.9) },
+        { duration: `${transitionSeconds}s`, target: Math.round(capacity * 1.5) },
+        { duration: `${stageSeconds}s`, target: Math.round(capacity * 1.5) },
+        { duration: `${transitionSeconds}s`, target: Math.round(capacity * highOverloadFactor) },
+        { duration: `${stageSeconds}s`, target: Math.round(capacity * highOverloadFactor) },
+        { duration: `${transitionSeconds}s`, target: Math.round(capacity * 0.5) },
+        { duration: `${stageSeconds}s`, target: Math.round(capacity * 0.5) },
+      ],
+    },
   },
   thresholds: {
     accepted_latency: ['p(99)<100'],
@@ -64,18 +67,40 @@ export const options = {
   },
 };
 
+function steadyStage(elapsedSeconds) {
+  let cursor = rampSeconds;
+  if (elapsedSeconds < cursor) return null;
+  if (elapsedSeconds < cursor + stageSeconds) return 'baseline_0_5';
+  cursor += stageSeconds + transitionSeconds;
+  if (elapsedSeconds < cursor) return null;
+  if (elapsedSeconds < cursor + stageSeconds) return 'near_capacity_0_9';
+  cursor += stageSeconds + transitionSeconds;
+  if (elapsedSeconds < cursor) return null;
+  if (elapsedSeconds < cursor + stageSeconds) return 'overload_1_5';
+  cursor += stageSeconds + transitionSeconds;
+  if (elapsedSeconds < cursor) return null;
+  if (elapsedSeconds < cursor + stageSeconds) return 'overload_high';
+  cursor += stageSeconds + transitionSeconds;
+  if (elapsedSeconds < cursor) return null;
+  if (elapsedSeconds < cursor + stageSeconds) return 'recovery_0_5';
+  return null;
+}
+
 export default function () {
   const id = 1 + Math.floor(Math.random() * 100);
   const response = http.get(`${baseUrl}/shop/${id}`);
+  const elapsedSeconds = (Date.now() - exec.scenario.startTime) / 1000;
+  const loadStage = steadyStage(elapsedSeconds);
+  const tags = loadStage ? { load_stage: loadStage } : null;
 
-  if (response.status === 200) {
-    accepted.add(1);
-    acceptedLatency.add(response.timings.duration);
-  } else if (response.status === 429) {
-    rejected.add(1);
-    rejectedLatency.add(response.timings.duration);
+  if (tags && response.status === 200) {
+    accepted.add(1, tags);
+    acceptedLatency.add(response.timings.duration, tags);
+  } else if (tags && response.status === 429) {
+    rejected.add(1, tags);
+    rejectedLatency.add(response.timings.duration, tags);
   }
-  unexpected.add(response.status !== 200 && response.status !== 429);
+  if (tags) unexpected.add(response.status !== 200 && response.status !== 429, tags);
 
   check(response, {
     'status is accepted or rate-limited': (r) => r.status === 200 || r.status === 429,
