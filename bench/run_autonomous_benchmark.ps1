@@ -1,0 +1,265 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Validate', 'Smoke', 'Full')]
+    [string]$Suite = 'Validate',
+    [int]$Port = 18081,
+    [switch]$SkipBuild,
+    [switch]$SkipDockerDesktopStart
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$RunStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$ResultRoot = Join-Path $ProjectRoot "docs\benchmark-results\$RunStamp-autonomous"
+$AppProcess = $null
+
+function Test-TcpPort {
+    param([int]$TargetPort)
+    try {
+        $client = [Net.Sockets.TcpClient]::new()
+        if (-not $client.ConnectAsync('127.0.0.1', $TargetPort).Wait(1000)) { return $false }
+        $client.Dispose()
+        return $true
+    } catch { return $false }
+}
+
+function Invoke-Checked {
+    param([string]$FilePath, [string[]]$Arguments)
+    & $FilePath @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$FilePath failed with exit code $LASTEXITCODE" }
+}
+
+function Wait-Docker {
+    docker info 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { return }
+    if ($SkipDockerDesktopStart) { throw 'Docker daemon is unavailable.' }
+    $desktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+    if (-not (Test-Path -LiteralPath $desktop)) { throw "Docker Desktop not found: $desktop" }
+    Start-Process -FilePath $desktop -WindowStyle Hidden | Out-Null
+    $deadline = (Get-Date).AddMinutes(3)
+    do {
+        Start-Sleep -Seconds 3
+        docker info 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+    } while ((Get-Date) -lt $deadline)
+    throw 'Docker Desktop did not become ready within 3 minutes.'
+}
+
+function Start-MatchingContainer {
+    param([string]$Pattern)
+    $matches = docker ps -a --format '{{.Names}}|{{.Image}}|{{.Status}}' |
+        Where-Object { $_ -match $Pattern }
+    foreach ($entry in $matches) {
+        $parts = $entry -split '\|', 3
+        if ($parts[2] -notmatch '^Up ') { Invoke-Checked 'docker' @('start', $parts[0]) }
+        return $parts[0]
+    }
+    return $null
+}
+
+function Wait-ServicePort {
+    param([int]$TargetPort, [string]$Name, [int]$TimeoutSeconds = 90)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-TcpPort $TargetPort) { return }
+        Start-Sleep -Seconds 2
+    }
+    throw "$Name did not open port $TargetPort within $TimeoutSeconds seconds."
+}
+
+function Ensure-Dependencies {
+    Wait-Docker
+    if (-not (Test-TcpPort 6379)) { [void](Start-MatchingContainer 'redis') }
+    if (-not (Test-TcpPort 3306)) { [void](Start-MatchingContainer 'mysql') }
+    if (-not (Test-TcpPort 9876)) { [void](Start-MatchingContainer 'namesrv|nameserver') }
+    Wait-ServicePort 9876 'RocketMQ NameServer'
+    [void](Start-MatchingContainer 'rmqbroker|rocketmq.*broker|broker.*rocketmq')
+    Wait-ServicePort 10911 'RocketMQ Broker'
+    Wait-ServicePort 6379 'Redis'
+    Wait-ServicePort 3306 'MySQL'
+}
+
+function Stop-OwnedApplication {
+    if ($null -ne $script:AppProcess -and -not $script:AppProcess.HasExited) {
+        Stop-Process -Id $script:AppProcess.Id
+        $script:AppProcess.WaitForExit(10000) | Out-Null
+    }
+    $script:AppProcess = $null
+}
+
+function Start-OwnedApplication {
+    param(
+        [string]$Label,
+        [string[]]$ExtraArguments,
+        [int]$ExpectedTokenCount = 0
+    )
+    Stop-OwnedApplication
+    $jar = Join-Path $ProjectRoot 'target\cityPulse-0.0.1-SNAPSHOT.jar'
+    if (-not (Test-Path -LiteralPath $jar)) { throw "Application jar not found: $jar" }
+    $logDir = Join-Path $ResultRoot "app-$Label"
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    $arguments = @('-jar', $jar, "--server.port=$Port", '--benchmark.admin-enabled=true') + $ExtraArguments
+    $startParams = @{
+        FilePath = 'java'; ArgumentList = $arguments; PassThru = $true
+        WindowStyle = 'Hidden'
+        RedirectStandardOutput = (Join-Path $logDir 'stdout.log')
+        RedirectStandardError = (Join-Path $logDir 'stderr.log')
+    }
+    $script:AppProcess = Start-Process @startParams
+    $deadline = (Get-Date).AddMinutes(5)
+    do {
+        if ($script:AppProcess.HasExited) {
+            $tail = Get-Content -LiteralPath (Join-Path $logDir 'stderr.log') -Tail 40 -ErrorAction SilentlyContinue
+            throw "Application exited during startup. $tail"
+        }
+        try {
+            $snapshot = Invoke-RestMethod -Uri "http://localhost:$Port/stats/snapshot" -TimeoutSec 2
+            if ($snapshot.success) {
+                if ($ExpectedTokenCount -gt 0) {
+                    $readiness = Invoke-RestMethod -Uri "http://localhost:$Port/stats/seckill-runs/readiness" -TimeoutSec 2
+                    if (-not $readiness.data.ready -or $readiness.data.tokenCount -lt $ExpectedTokenCount) {
+                        Start-Sleep -Seconds 2
+                        continue
+                    }
+                }
+                $snapshot | ConvertTo-Json -Depth 8 |
+                    Set-Content -LiteralPath (Join-Path $logDir 'startup-snapshot.json') -Encoding UTF8
+                return
+            }
+        } catch { Start-Sleep -Seconds 2 }
+    } while ((Get-Date) -lt $deadline)
+    throw "Application did not become ready on port $Port within 5 minutes."
+}
+
+function Invoke-Wsl {
+    param([string]$Command)
+    Invoke-Checked 'wsl.exe' @('bash', '-lc', "cd /mnt/c/workspace4idea/hm-dianping && $Command")
+}
+
+function Invoke-ShopAdaptive {
+    param([string]$Label, [int]$StartRps, [int]$MaxRps,
+          [string]$Duration = '60s', [int]$Repeats = 3)
+    $output = "docs/benchmark-results/$RunStamp-autonomous/shop-$Label"
+    $command = "python3 bench/adaptive_capacity.py --label $Label --workload hotset " +
+        "--start-rps $StartRps --max-rps $MaxRps --repeats $Repeats " +
+        "--duration $Duration --warmup-duration 15s --base-url http://localhost:$Port " +
+        "--output-dir $output"
+    Invoke-Wsl $command
+}
+
+function Invoke-ShopFixed {
+    param(
+        [string]$Label, [string]$Workload, [int]$Rate,
+        [string]$Duration = '30s', [int]$Repeats = 3,
+        [string]$CachePrep = 'hot'
+    )
+    $output = "docs/benchmark-results/$RunStamp-autonomous/$Label"
+    $command = "LABEL=$Label WORKLOAD=$Workload RATES=$Rate REPEATS=$Repeats " +
+        "DURATION=$Duration WARMUP_DURATION=10s WARMUP_RATE=target CACHE_PREP=$CachePrep " +
+        "OUTPUT_DIR=$output BASE_URL=http://localhost:$Port bash bench/run_capacity_matrix.sh"
+    Invoke-Wsl $command
+}
+
+function Invoke-SeckillFinite {
+    param([int]$Stock, [int]$Iterations)
+    $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-finite"
+    $command = "MODE=finite STOCK=$Stock ITERATIONS=$Iterations VUS=100 " +
+        "TOKEN_FILE=tokens.txt RUN_ID=finite-$RunStamp OUTPUT_DIR=$output " +
+        "BASE_URL=http://localhost:$Port bash bench/run_seckill_case.sh"
+    Invoke-Wsl $command
+}
+
+function Invoke-SeckillAdaptive {
+    param([int]$StartRps, [int]$MaxRps, [int]$DurationSeconds, [int]$Repeats)
+    $output = "docs/benchmark-results/$RunStamp-autonomous/seckill-capacity"
+    $command = "python3 bench/adaptive_seckill.py --start-rps $StartRps " +
+        "--max-rps $MaxRps --duration-seconds $DurationSeconds --repeats $Repeats " +
+        "--base-url http://localhost:$Port --token-file tokens.txt --output-dir $output"
+    Invoke-Wsl $command
+}
+
+function Invoke-OverloadPair {
+    param([int]$Capacity)
+    $base = "docs/benchmark-results/$RunStamp-autonomous/rate-limit"
+    Start-OwnedApplication 'full-no-limit' @(
+        '--benchmark.seckill.seed-enabled=false', '--cache.layers.bloom=true',
+        '--cache.layers.caffeine=true', '--cache.layers.redis=true',
+        '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=false'
+    )
+    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=no-limit OUTPUT_DIR=$base/no-limit BASE_URL=http://localhost:$Port bash bench/run_overload_case.sh"
+    $limit = [Math]::Max(1, [Math]::Floor($Capacity * 0.9))
+    Start-OwnedApplication 'full-rate-limit' @(
+        '--benchmark.seckill.seed-enabled=false', '--cache.layers.bloom=true',
+        '--cache.layers.caffeine=true', '--cache.layers.redis=true',
+        '--benchmark.redis.share-native-connection=true', '--rate-limit.enabled=true',
+        "--rate-limit.permits-per-second=$limit"
+    )
+    Invoke-Wsl "BASELINE_CAPACITY=$Capacity LABEL=rate-limit OUTPUT_DIR=$base/rate-limit BASE_URL=http://localhost:$Port bash bench/run_overload_case.sh"
+}
+
+New-Item -ItemType Directory -Force -Path $ResultRoot | Out-Null
+
+if ($Suite -eq 'Validate') {
+    Invoke-Checked 'mvn' @('test')
+    Invoke-Wsl 'bash -n bench/run_capacity_matrix.sh'
+    Invoke-Wsl 'bash -n bench/run_seckill_case.sh'
+    Invoke-Wsl 'bash -n bench/run_overload_case.sh'
+    Invoke-Wsl 'tools/k6/k6 inspect -e VOUCHER_ID=1 -e TOKEN_FILE=/mnt/c/workspace4idea/hm-dianping/tokens.txt bench/k6_seckill.js >/dev/null'
+    Write-Host 'Validation completed; no services or application processes were started.'
+    exit 0
+}
+
+try {
+    Ensure-Dependencies
+    if (-not $SkipBuild) {
+        Invoke-Checked 'mvn' @('test')
+        Invoke-Checked 'mvn' @('package', '-DskipTests')
+    }
+
+    if ($Suite -eq 'Smoke') {
+        Start-OwnedApplication -Label 'smoke-full' -ExpectedTokenCount 200 -ExtraArguments @(
+            '--benchmark.seckill.seed-enabled=true', '--benchmark.seckill.user-target=200',
+            '--cache.layers.bloom=true', '--cache.layers.caffeine=true',
+            '--cache.layers.redis=true', '--rate-limit.enabled=false'
+        )
+        Invoke-SeckillFinite -Stock 50 -Iterations 80
+        Invoke-ShopAdaptive -Label 'smoke-full' -StartRps 50 -MaxRps 50 -Duration '5s' -Repeats 1
+    } else {
+        $shopModes = @(
+            @{ Label='db'; Start=1500; Max=5000; Args=@('--cache.layers.bloom=false','--cache.layers.caffeine=false','--cache.layers.redis=false','--benchmark.redis.share-native-connection=true') },
+            @{ Label='redis-shared'; Start=700; Max=3500; Args=@('--cache.layers.bloom=false','--cache.layers.caffeine=false','--cache.layers.redis=true','--benchmark.redis.share-native-connection=true') },
+            @{ Label='redis-pool'; Start=1200; Max=5000; Args=@('--cache.layers.bloom=false','--cache.layers.caffeine=false','--cache.layers.redis=true','--benchmark.redis.share-native-connection=false') },
+            @{ Label='full'; Start=2500; Max=9000; Args=@('--cache.layers.bloom=true','--cache.layers.caffeine=true','--cache.layers.redis=true','--benchmark.redis.share-native-connection=true') }
+        )
+        foreach ($mode in $shopModes) {
+            $arguments = @('--benchmark.seckill.seed-enabled=false','--rate-limit.enabled=false') + $mode.Args
+            Start-OwnedApplication $mode.Label $arguments
+            Invoke-ShopAdaptive -Label $mode.Label -StartRps $mode.Start -MaxRps $mode.Max
+            Invoke-ShopFixed -Label "common-$($mode.Label)" -Workload hotset -Rate 1000
+            if ($mode.Label -eq 'full') {
+                Invoke-ShopFixed -Label 'protection-penetration' -Workload nonexist50 -Rate 1000
+                Invoke-ShopFixed -Label 'protection-hotspot-cold' -Workload hotspot -Rate 500 -Duration '15s' -CachePrep cold
+                Invoke-ShopFixed -Label 'protection-logical-expiry' -Workload hotspot -Rate 500 -Duration '15s' -CachePrep logical-expired
+            }
+        }
+
+        $decisionPath = Join-Path $ResultRoot 'shop-full\adaptive-decision.json'
+        $decision = Get-Content -LiteralPath $decisionPath -Raw | ConvertFrom-Json
+        if ($null -eq $decision.lastPassingTargetRps) {
+            throw 'Full-cache capacity has no passing target; rate-limit A/B cannot be anchored.'
+        }
+        Invoke-OverloadPair -Capacity ([int]$decision.lastPassingTargetRps)
+
+        Start-OwnedApplication -Label 'seckill' -ExpectedTokenCount 100000 -ExtraArguments @(
+            '--benchmark.seckill.seed-enabled=true', '--benchmark.seckill.user-target=100000',
+            '--cache.layers.bloom=true', '--cache.layers.caffeine=true',
+            '--cache.layers.redis=true', '--rate-limit.enabled=false'
+        )
+        Invoke-SeckillFinite -Stock 1000 -Iterations 1500
+        Invoke-SeckillAdaptive -StartRps 100 -MaxRps 5000 -DurationSeconds 10 -Repeats 3
+    }
+    Write-Host "Benchmark completed: $ResultRoot"
+} finally {
+    Stop-OwnedApplication
+}

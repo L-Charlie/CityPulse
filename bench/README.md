@@ -1,0 +1,47 @@
+# 自动压测工具
+
+主入口是 `run_autonomous_benchmark.ps1`。它使用独立端口 18081 管理自己启动的 Java 进程，不会关闭 IntelliJ 中的 8081 进程。
+
+## 三种模式
+
+```powershell
+# 只做 Maven、Python、Shell 和 k6 静态验证，不启动服务
+.\bench\run_autonomous_benchmark.ps1 -Suite Validate
+
+# 自动启动依赖和应用，执行小流量端到端验证
+.\bench\run_autonomous_benchmark.ps1 -Suite Smoke
+
+# 自动执行完整矩阵；预计耗时较长
+.\bench\run_autonomous_benchmark.ps1 -Suite Full
+```
+
+Full 模式自动完成：
+
+1. 启动或等待 Docker Desktop，并启动已有 Redis、MySQL、RocketMQ NameServer/Broker 容器。
+2. 执行测试、构建 JAR，并检查应用真实启动快照。
+3. 自动切换 DB、Redis-shared、Redis-pool、Full 配置并重启脚本拥有的应用。
+4. 自适应寻找各读取链路拐点，并执行 1000 RPS 共同负载 A/B。
+5. 执行穿透、单热点冷启动和逻辑过期刷新实验。
+6. 根据本轮 Full 容量自动配置令牌桶，执行过载与恢复 A/B。
+7. 原子生成足量 Token，为每轮创建独立秒杀券，执行有限库存正确性和有效订单容量扫描。
+8. 等待 Redis 已购人数与 MySQL 订单数追平，输出逐轮对账结果。
+
+所有输出保存在 `docs/benchmark-results/<时间>-autonomous/`。异常轮次也会保留原始 k6 输出、应用日志、启动快照和最终状态。
+
+## 安全边界
+
+- 压测管理接口只有 `--benchmark.admin-enabled=true` 时才注册。
+- 工具只创建新的测试券和订单，不自动删除历史数据库记录。
+- Full 模式可能把测试用户补充到 100000，并产生较多测试券和订单；这是有意保留的可审计数据。
+- 如果找不到现有容器或 3306、6379、9876、10911 未就绪，工具会在正式请求前停止。
+- `-SkipDockerDesktopStart` 可禁止脚本主动启动 Docker Desktop。
+
+## 单项调试入口
+
+- `adaptive_capacity.py`：商铺读取自适应拐点。
+- `k6_seckill.js`：唯一 Token、业务响应分类。
+- `run_seckill_case.sh`：创建独立券、执行请求、等待落库、生成 `result.json`。
+- `adaptive_seckill.py`：三轮制有效订单容量拐点。
+- `run_overload_case.sh`：限流开启/关闭的连续过载场景。
+
+正式执行前先运行 Validate，再运行 Smoke。只有 Smoke 的 Redis、MQ、MySQL 三方对账通过，才运行 Full。
