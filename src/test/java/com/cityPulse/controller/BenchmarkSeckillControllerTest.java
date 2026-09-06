@@ -1,6 +1,7 @@
 package com.cityPulse.controller;
 
 import com.cityPulse.dto.Result;
+import com.cityPulse.config.BenchmarkSeckillDataState;
 import com.cityPulse.entity.Voucher;
 import com.cityPulse.mapper.VoucherOrderMapper;
 import com.cityPulse.service.IVoucherService;
@@ -35,6 +36,7 @@ class BenchmarkSeckillControllerTest {
         ReflectionTestUtils.setField(controller, "voucherOrderMapper", voucherOrderMapper);
         ReflectionTestUtils.setField(controller, "redisUtils", redisUtils);
         ReflectionTestUtils.setField(controller, "stats", new PressureTestStats());
+        ReflectionTestUtils.setField(controller, "dataState", new BenchmarkSeckillDataState());
     }
 
     @Test

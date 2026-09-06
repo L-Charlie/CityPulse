@@ -1,6 +1,7 @@
 package com.cityPulse.controller;
 
 import com.cityPulse.dto.Result;
+import com.cityPulse.config.BenchmarkSeckillDataState;
 import com.cityPulse.entity.Voucher;
 import com.cityPulse.mapper.VoucherOrderMapper;
 import com.cityPulse.service.IVoucherService;
@@ -43,6 +44,18 @@ public class BenchmarkSeckillController {
 
     @Resource
     private PressureTestStats stats;
+
+    @Resource
+    private BenchmarkSeckillDataState dataState;
+
+    @GetMapping("/readiness")
+    public Result readiness() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ready", dataState.isReady());
+        result.put("tokenCount", dataState.getTokenCount());
+        result.put("tokenFile", dataState.getTokenFile());
+        return Result.ok(result);
+    }
 
     @PostMapping
     public Result prepare(@RequestParam String runId, @RequestParam int stock) {

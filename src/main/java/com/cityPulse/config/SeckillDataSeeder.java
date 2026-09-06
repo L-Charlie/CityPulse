@@ -17,7 +17,11 @@ import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
 import java.io.BufferedWriter;
-import java.io.FileWriter;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,10 +69,15 @@ public class SeckillDataSeeder implements ApplicationRunner {
     @Resource
     private RedisUtils redisUtils;
 
+    @Resource
+    private BenchmarkSeckillDataState dataState;
+
     @Override
     public void run(ApplicationArguments args) {
+        dataState.reset();
         seedUsersAndTokens();
         seedSeckillVouchers();
+        dataState.markReady();
     }
 
     // ==================== 用户 + Token ====================
@@ -107,8 +116,15 @@ public class SeckillDataSeeder implements ApplicationRunner {
     }
 
     private void writeTokens(List<User> users) {
-        String filePath = System.getProperty("user.dir") + "/" + tokenFile;
-        try (BufferedWriter writer = new BufferedWriter(new FileWriter(filePath))) {
+        Path projectRoot = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        Path target = projectRoot.resolve(tokenFile).normalize();
+        if (!target.startsWith(projectRoot)) {
+            throw new IllegalArgumentException("benchmark.seckill.token-file 必须位于项目目录内");
+        }
+        Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+        try {
+            Files.createDirectories(target.getParent());
+            try (BufferedWriter writer = Files.newBufferedWriter(temporary)) {
             for (User user : users) {
                 String token = UUID.randomUUID().toString();
                 UserDTO dto = new UserDTO();
@@ -119,9 +135,17 @@ public class SeckillDataSeeder implements ApplicationRunner {
                 writer.write(token);
                 writer.newLine();
             }
-            log.info("=== [SeckillSeeder] 已写入 {} 个 token 到 {} ===", users.size(), filePath);
+            }
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            dataState.markTokensPublished(users.size(), target.toString());
+            log.info("=== [SeckillSeeder] 已写入 {} 个 token 到 {} ===", users.size(), target);
         } catch (Exception e) {
-            log.error("=== [SeckillSeeder] 导出 token 文件失败 ===", e);
+            throw new IllegalStateException("导出秒杀压测 token 文件失败: " + target, e);
         }
     }
 

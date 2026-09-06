@@ -74,6 +74,18 @@ public class RedisUtils {
         stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(data));
     }
 
+    /** 压测准备：保留缓存数据，只把逻辑过期时间移到过去。 */
+    public boolean forceLogicalExpiration(String key) {
+        String json = stringRedisTemplate.opsForValue().get(key);
+        RedisData data = parseRedisData(json);
+        if (data == null || data.getExpireTime() == null || data.getData() == null) {
+            return false;
+        }
+        data.setExpireTime(LocalDateTime.now().minusSeconds(1));
+        stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(data));
+        return true;
+    }
+
     /** 读取原始 JSON */
     public String getRaw(String key) {
         if (!stats.isPhaseTimingEnabled()) {
